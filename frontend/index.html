@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JomBas — Rapid KL Smart Commute Assistant</title>
+  <meta
+    name="description"
+    content="Proactive Rapid KL bus ETA and Leave-Now commute assistant combining live GTFS-RT GPS, walking time, KL rain adjustments, and headway history."
+  />
+
+  <!-- Fonts: Transit signage typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Space+Grotesk:wght@600;700&display=swap"
+    rel="stylesheet"
+  />
+
+  <!-- Leaflet Map CSS -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar" role="banner">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">JB</span>
+        <div class="brand-text">
+          <span class="brand-name">JomBas</span>
+          <span class="brand-sub">Rapid KL Leave-Now Assistant</span>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <div class="mode-switch" role="group" aria-label="Data mode">
+          <button id="btn-mode-live" class="mode-btn is-active" type="button">
+            Live GPS
+          </button>
+          <button id="btn-mode-replay" class="mode-btn" type="button">
+            Peak Replay
+          </button>
+        </div>
+
+        <button
+          id="btn-toggle-rain"
+          class="utility-btn"
+          type="button"
+          title="Simulate KL heavy rain impact on bus & walking ETAs"
+        >
+          <span aria-hidden="true">🌧</span>
+          <span>Test Rain</span>
+        </button>
+
+        <button
+          id="btn-refresh"
+          class="utility-btn"
+          type="button"
+          title="Refresh bus positions"
+        >
+          ↻ Refresh
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Explicit Replay Mode Banner (hidden in live mode) -->
+  <div id="replay-bar" class="replay-bar is-hidden" role="region" aria-label="Recorded replay controls">
+    <div class="replay-bar-inner">
+      <div class="replay-badge-group">
+        <span class="replay-tag">RECORDED REPLAY MODE</span>
+        <span class="replay-note">
+          Playing peak-hour bus movement along real Rapid KL GTFS geometry
+        </span>
+      </div>
+      <div class="replay-controls">
+        <button id="btn-replay-play" class="replay-ctrl-btn" type="button">
+          ⏸ Pause
+        </button>
+        <input
+          id="replay-scrubber"
+          type="range"
+          min="0"
+          max="47"
+          value="0"
+          aria-label="Replay timeline"
+        />
+        <span id="replay-tick-label" class="mono-label">T+0m 00s</span>
+      </div>
+    </div>
+  </div>
+
+  <main class="app-shell">
+    <!-- Left / Primary Commute Column -->
+    <section class="primary-col" aria-label="Commute decision and bus arrivals">
+      <!-- HERO: Leave-Now Decision Card -->
+      <article id="hero-card" class="hero-card state-neutral" aria-live="polite">
+        <div class="hero-top">
+          <div class="route-pill-row">
+            <span id="hero-route-code" class="route-pill">T789</span>
+            <div class="stop-heading">
+              <span class="stop-kicker">Boarding Stop</span>
+              <span id="hero-stop-name" class="stop-name">Loading stop…</span>
+            </div>
+          </div>
+          <div class="hero-meta-right">
+            <span id="hero-feed-status" class="feed-stamp mono-label">Syncing…</span>
+          </div>
+        </div>
+
+        <h1 id="hero-headline" class="hero-headline">Checking Rapid KL live feed…</h1>
+        <p id="hero-subtext" class="hero-subtext">
+          Snapping live bus GPS onto the route polyline and estimating your walk time.
+        </p>
+
+        <div id="hero-context-strip" class="hero-context mono-label is-hidden"></div>
+
+        <!-- Inline action bar inside Hero -->
+        <div class="hero-actions">
+          <button id="btn-watch-web" class="primary-action-btn" type="button">
+            🔔 Alert me when to leave
+          </button>
+          <button id="btn-gps-locate" class="secondary-action-btn" type="button">
+            📍 Use my GPS
+          </button>
+          <button id="btn-jump-live" class="secondary-action-btn is-hidden" type="button">
+            ⚡ Jump to active live route
+          </button>
+        </div>
+
+        <!-- Conditional Alerts: Bunching, Last Bus, Rain Umbrella -->
+        <div id="alert-stack" class="alert-stack"></div>
+
+        <!-- 3 Flat Breakdown Facts -->
+        <div class="fact-strip">
+          <div class="fact-item">
+            <span class="fact-label">Walk + Buffer</span>
+            <strong id="fact-walk" class="fact-value">—</strong>
+            <span id="fact-walk-sub" class="fact-sub">OSRM foot routing</span>
+          </div>
+          <div class="fact-item">
+            <span class="fact-label">KL Weather</span>
+            <strong id="fact-weather" class="fact-value">—</strong>
+            <span id="fact-weather-sub" class="fact-sub">Open-Meteo live</span>
+          </div>
+          <div class="fact-item">
+            <span class="fact-label">Route History</span>
+            <strong id="fact-history" class="fact-value">—</strong>
+            <span id="fact-history-sub" class="fact-sub">Observed stop passes</span>
+          </div>
+        </div>
+      </article>
+
+      <!-- UPCOMING BUSES -->
+      <section class="panel" aria-labelledby="heading-buses">
+        <div class="panel-header">
+          <h2 id="heading-buses" class="panel-title">Approaching Buses</h2>
+          <span id="buses-count-label" class="panel-meta mono-label">0 approaching</span>
+        </div>
+        <div id="bus-list" class="bus-list">
+          <div class="skeleton-row"></div>
+          <div class="skeleton-row"></div>
+        </div>
+      </section>
+
+      <!-- REAL USER CHECK-IN & WAIT-TIME IMPACT -->
+      <section class="panel" aria-labelledby="heading-checkin">
+        <div class="panel-header">
+          <h2 id="heading-checkin" class="panel-title">Commuter Check-In &amp; Impact</h2>
+          <span id="stats-snapshots" class="panel-meta mono-label">0 GPS pings logged</span>
+        </div>
+
+        <p class="panel-desc">
+          Log whether you caught the bus to track actual waiting time saved — works on both Web and Telegram Bot (<code>/watch</code>, <code>/stats</code>).
+        </p>
+
+        <div class="checkin-row">
+          <label class="wait-input-label" for="input-wait-min">
+            Wait at stop (min)
+            <input id="input-wait-min" type="number" min="0" max="60" step="0.5" value="2.5" />
+          </label>
+          <button id="btn-checkin-caught" class="checkin-btn is-caught" type="button">
+            ✓ I caught it
+          </button>
+          <button id="btn-checkin-missed" class="checkin-btn is-missed" type="button">
+            ✕ Missed it
+          </button>
+        </div>
+        <p id="checkin-feedback" class="checkin-feedback" role="status"></p>
+
+        <div class="impact-metrics">
+          <div class="impact-cell">
+            <span class="impact-num" id="stat-trips">0</span>
+            <span class="impact-label">Logged trips</span>
+          </div>
+          <div class="impact-cell">
+            <span class="impact-num" id="stat-avg-wait">—</span>
+            <span class="impact-label">Avg wait</span>
+          </div>
+          <div class="impact-cell">
+            <span class="impact-num" id="stat-saved">0m</span>
+            <span class="impact-label">Est. saved</span>
+          </div>
+          <div class="impact-cell">
+            <span class="impact-num" id="stat-arrivals">0</span>
+            <span class="impact-label">Stop passes logged</span>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <!-- Right / Map & Route Picker Column -->
+    <section class="secondary-col" aria-label="Live map and route selection">
+      <!-- LIVE LEAFLET MAP -->
+      <section class="map-panel" aria-label="Live bus map">
+        <div class="map-toolbar">
+          <div class="map-legend">
+            <span class="legend-item"><i class="dot dot-bus"></i> Bus</span>
+            <span class="legend-item"><i class="dot dot-stop"></i> Boarding Stop</span>
+            <span class="legend-item"><i class="dot dot-user"></i> You (drag/click)</span>
+          </div>
+          <button id="btn-recenter" class="map-mini-btn" type="button">
+            Recenter
+          </button>
+        </div>
+        <div id="map" class="map-canvas" role="application" aria-label="Interactive Rapid KL bus route map"></div>
+        <div class="map-footer">
+          <span id="user-coord-hint" class="mono-label">
+            Tip: Click anywhere on the map to set your starting point (no GPS permission required).
+          </span>
+        </div>
+      </section>
+
+      <!-- COMMUTE ROUTE & STOP PICKER -->
+      <section class="panel" aria-labelledby="heading-picker">
+        <div class="panel-header">
+          <h2 id="heading-picker" class="panel-title">Choose Rapid KL Commute</h2>
+          <span id="live-fleet-summary" class="panel-meta mono-label">Checking fleet…</span>
+        </div>
+
+        <div class="preset-label">Quick KL Commute Presets</div>
+        <div id="preset-chips" class="preset-chips"></div>
+
+        <div class="picker-grid">
+          <div class="field-group">
+            <label for="route-search">Search Rapid KL Route (140+ routes)</label>
+            <div class="search-row">
+              <input
+                id="route-search"
+                type="search"
+                placeholder="Filter e.g. T789, 783, 750, Pasar Seni…"
+                autocomplete="off"
+              />
+              <label class="checkbox-pill">
+                <input id="chk-live-only" type="checkbox" />
+                <span>Live now</span>
+              </label>
+            </div>
+            <select id="select-route" size="1" aria-label="Select Rapid KL route"></select>
+          </div>
+
+          <div class="field-group">
+            <label for="select-stop">Boarding Bus Stop</label>
+            <select id="select-stop" aria-label="Select boarding bus stop"></select>
+          </div>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <span>
+        Data: Official <strong>Prasarana / Rapid KL GTFS Static &amp; Realtime</strong> (data.gov.my, CC BY 4.0) ·
+        Weather: <strong>Open-Meteo</strong> · Walk routing: <strong>OSRM</strong>
+      </span>
+      <span class="mono-label">ILMUcode Hackathon · Zero Login Barrier</span>
+    </div>
+  </footer>
+
+  <!-- Leaflet JS -->
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

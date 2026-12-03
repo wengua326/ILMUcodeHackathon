@@ -1,0 +1,248 @@
+"""FastAPI application entrypoint for JomBas (Rapid KL Smart Commute Assistant)."""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .bot import JomBasTelegramBot
+from .config import COMMUTE_PRESETS, GTFS_CATEGORY, REPO_ROOT, TELEGRAM_BOT_TOKEN
+from .db import Database
+from .eta_engine import ETAEngine
+from .gtfs_realtime import GTFSRealtimeClient
+from .gtfs_static import GTFSStaticStore
+from .poller import BackgroundPoller
+from .walking import WalkingService
+from .weather import WeatherService
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+FRONTEND_DIR = REPO_ROOT / "frontend"
+
+# Core singleton services
+db = Database()
+gtfs_store = GTFSStaticStore()
+rt_client = GTFSRealtimeClient()
+weather_service = WeatherService()
+walking_service = WalkingService()
+eta_engine = ETAEngine(
+    gtfs=gtfs_store,
+    rt=rt_client,
+    weather=weather_service,
+    walking=walking_service,
+    db=db,
+)
+telegram_bot = JomBasTelegramBot(
+    gtfs=gtfs_store,
+    eta_engine=eta_engine,
+    db=db,
+    token=TELEGRAM_BOT_TOKEN,
+)
+poller = BackgroundPoller(
+    gtfs=gtfs_store,
+    rt=rt_client,
+    eta_engine=eta_engine,
+    db=db,
+    alert_callback=telegram_bot.send_proactive_alert,
+)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    gtfs_store.ensure_loaded()
+    # Immediate initial poll so /api/eta has live vehicles on first request
+    try:
+        await poller.poll_once()
+    except Exception as exc:
+        logger.warning("Initial live poll warning: %s", exc)
+    poller.start()
+    try:
+        await telegram_bot.start()
+    except Exception as exc:
+        logger.warning("Telegram bot startup warning: %s", exc)
+    yield
+    await poller.stop()
+    await telegram_bot.stop()
+
+
+app = FastAPI(
+    title="JomBas — Rapid KL Smart Commute Assistant",
+    description="Proactive Rapid KL bus ETA & Leave-Now commute assistant built for ILMUcode Hackathon.",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class CheckinRequest(BaseModel):
+    user_id: str = Field(default="web-commuter", max_length=64)
+    route_id: str
+    stop_id: str
+    trip_id: str | None = None
+    outcome: str = Field(pattern="^(caught|missed)$")
+    wait_min: float | None = Field(default=None, ge=0, le=120)
+    typical_headway_min: float | None = Field(default=20.0, ge=5, le=90)
+    notes: str | None = Field(default=None, max_length=240)
+
+
+@app.get("/api/health")
+def api_health() -> dict[str, Any]:
+    active_counts = rt_client.get_active_route_counts()
+    return {
+        "status": "ok",
+        "category": GTFS_CATEGORY,
+        "routes_loaded": len(gtfs_store.routes),
+        "stops_loaded": len(gtfs_store.stops),
+        "shapes_loaded": len(gtfs_store.shapes),
+        "live_vehicles_count": len(rt_client.latest_vehicles),
+        "active_routes_count": len(active_counts),
+        "last_polled_at": rt_client.last_fetched_at,
+        "poll_count": poller.poll_count,
+        "telegram_bot_enabled": bool(TELEGRAM_BOT_TOKEN),
+        "last_rt_error": rt_client.last_error,
+    }
+
+
+@app.get("/api/presets")
+def api_presets() -> dict[str, Any]:
+    active_counts = rt_client.get_active_route_counts()
+    enriched = []
+    for p in COMMUTE_PRESETS:
+        item = dict(p)
+        item["live_bus_count"] = active_counts.get(p["route_id"], 0)
+        enriched.append(item)
+    return {"presets": enriched}
+
+
+@app.get("/api/routes")
+def api_routes(
+    q: str = Query(default="", max_length=64),
+    live_only: bool = Query(default=False),
+) -> dict[str, Any]:
+    active_counts = rt_client.get_active_route_counts()
+    term = q.strip().lower()
+    items = []
+    for rid, r in gtfs_store.routes.items():
+        live_count = active_counts.get(rid, 0)
+        if live_only and live_count == 0:
+            continue
+        if term:
+            haystack = f"{rid} {r['route_short_name']} {r['route_long_name']}".lower()
+            if term not in haystack:
+                continue
+        items.append(
+            {
+                **r,
+                "live_bus_count": live_count,
+            }
+        )
+    # Sort routes with live buses first, then by short name
+    items.sort(key=lambda x: (-x["live_bus_count"], x["route_short_name"]))
+    return {"routes": items, "total": len(items)}
+
+
+@app.get("/api/routes/{route_id}/stops")
+def api_route_stops(route_id: str) -> dict[str, Any]:
+    if route_id not in gtfs_store.routes:
+        raise HTTPException(status_code=404, detail=f"Route {route_id} not found")
+    return {
+        "route": gtfs_store.routes[route_id],
+        "stops": gtfs_store.get_route_stops(route_id),
+    }
+
+
+@app.get("/api/routes/{route_id}/shape")
+def api_route_shape(route_id: str) -> dict[str, Any]:
+    if route_id not in gtfs_store.routes:
+        raise HTTPException(status_code=404, detail=f"Route {route_id} not found")
+    return {
+        "route": gtfs_store.routes[route_id],
+        "shapes": gtfs_store.get_route_shapes_geojson(route_id),
+    }
+
+
+@app.get("/api/eta")
+def api_eta(
+    route_id: str = Query(..., description="GTFS Static route_id, e.g. T7890"),
+    stop_id: str = Query(..., description="GTFS Static stop_id, e.g. 1008483"),
+    user_lat: float = Query(..., ge=-90, le=90),
+    user_lon: float = Query(..., ge=-180, le=180),
+    demo_mode: bool = Query(default=False),
+    replay_tick: int = Query(default=0, ge=0, le=10000),
+    simulate_rain: bool = Query(default=False),
+) -> dict[str, Any]:
+    if route_id not in gtfs_store.routes:
+        raise HTTPException(status_code=404, detail=f"Unknown route_id: {route_id}")
+    if stop_id not in gtfs_store.stops:
+        raise HTTPException(status_code=404, detail=f"Unknown stop_id: {stop_id}")
+
+    return eta_engine.evaluate(
+        route_id=route_id,
+        stop_id=stop_id,
+        user_lat=user_lat,
+        user_lon=user_lon,
+        demo_mode=demo_mode,
+        replay_tick=replay_tick,
+        simulate_rain=simulate_rain,
+    )
+
+
+@app.post("/api/checkins")
+def api_create_checkin(payload: CheckinRequest) -> dict[str, Any]:
+    if payload.route_id not in gtfs_store.routes:
+        raise HTTPException(status_code=404, detail="Unknown route_id")
+    # Estimated wait saved vs arriving randomly (half of typical route headway)
+    est_saved = 0.0
+    if payload.outcome == "caught":
+        baseline_wait = (payload.typical_headway_min or 20.0) / 2.0
+        actual_wait = payload.wait_min if payload.wait_min is not None else 2.5
+        est_saved = round(max(0.0, baseline_wait - actual_wait), 1)
+
+    record = db.log_trip_checkin(
+        user_id=payload.user_id,
+        channel="web",
+        route_id=payload.route_id,
+        stop_id=payload.stop_id,
+        trip_id=payload.trip_id,
+        outcome=payload.outcome,
+        wait_min=payload.wait_min,
+        estimated_saved_min=est_saved,
+        notes=payload.notes,
+    )
+    return {"checkin": record, "stats": db.get_usage_stats()}
+
+
+@app.get("/api/stats")
+def api_stats(user_id: str | None = Query(default=None)) -> dict[str, Any]:
+    return db.get_usage_stats(user_id=user_id)
+
+
+# Serve static frontend assets cleanly from the same origin (zero CORS/login barriers)
+if FRONTEND_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+
+
+@app.get("/", include_in_schema=False)
+def serve_index():
+    index_path = FRONTEND_DIR / "index.html"
+    if not index_path.exists():
+        return {"message": "JomBas API is running. Frontend not built yet."}
+    return FileResponse(str(index_path))
