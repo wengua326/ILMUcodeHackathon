@@ -179,13 +179,13 @@ class TripPlanner:
                     "lon": dest_lon,
                     "name": None,
                 }
-                # walk from the alighting stop to the custom destination pin
-                for sid in {nearest_s.stop_id for nearest_s in nearest} | {best_s.stop_id}:
-                    stop = unique_stops[sid]
-                    if haversine_m(dest_lat, dest_lon, stop.lat, stop.lon) < 15000:
-                        walk_from_alight[sid] = self.walking.estimate_walk(
-                            stop.lat, stop.lon, dest_lat, dest_lon
-                        )
+                # walk from the alighting stop (nearest to destination) to the
+                # custom destination pin — computed for the alight stop only,
+                # never for boarding stops
+                if haversine_m(dest_lat, dest_lon, best_s.lat, best_s.lon) < 15000:
+                    walk_from_alight[best_s.stop_id] = self.walking.estimate_walk(
+                        best_s.lat, best_s.lon, dest_lat, dest_lon
+                    )
 
         # 3. Evaluate all (boarding occurrence, alighting occurrence) pairs
         best: dict[str, Any] | None = None
@@ -234,7 +234,7 @@ class TripPlanner:
                 walk_a_sec = 0.0
                 walk_a = None
                 if alight_target["lat"] is not None and alight_target["lon"] is not None:
-                    walk_a = walk_from_alight.get(board.stop_id)
+                    walk_a = walk_from_alight.get(alight.stop_id)
                     if walk_a is not None:
                         walk_a_sec = float(walk_a["base_walk_sec"])
                 total = walk_b_sec + ride_sec + walk_a_sec
@@ -324,7 +324,12 @@ class TripPlanner:
         # --- Live / Replay vehicle matching ---
         if demo_mode:
             vehicles, replay_speeds = self.rt.build_replay_vehicles(
-                self.gtfs, route_id, board["stop_id"], replay_tick=replay_tick, now_ts=ts
+                self.gtfs,
+                route_id,
+                board["stop_id"],
+                replay_tick=replay_tick,
+                boarding_stop_sequence=board.get("stop_sequence"),
+                now_ts=ts,
             )
             source_label = "Recorded Replay"
         else:
@@ -399,8 +404,13 @@ class TripPlanner:
                 )
 
         # --- Scheduled timetable fallback (honest: never disguised as live GPS) ---
-        service_ids = self.gtfs.get_active_service_ids(ts)
+        # Anchor to the departure day's MYT midnight + resolve that day's service_ids
+        # (a next-day depart_time must look up tomorrow's calendar, not today's).
         dt = datetime.fromtimestamp(depart_ts, tz=MYT)
+        depart_midnight = int(
+            dt.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        )
+        service_ids = self.gtfs.get_active_service_ids(depart_ts)
         earliest_sec = (
             dt.hour * 3600 + dt.minute * 60 + dt.second
             + int(walk_sec + SAFETY_BUFFER_SEC)
@@ -413,25 +423,20 @@ class TripPlanner:
             earliest_sec,
         )
         if not deps:
-            # try tomorrow's first departures (post-midnight / end of service)
+            # try the following day's first departures (post-midnight / end of service)
+            next_day_ts = depart_ts + 86400
+            service_ids_next = self.gtfs.get_active_service_ids(next_day_ts)
             deps_tomorrow = self.gtfs.get_scheduled_departures_by_seq(
                 route_id,
                 int(board["stop_sequence"]),
                 board["stop_id"],
-                service_ids,
+                service_ids_next,
                 0,
                 max_results=3,
             )
             if deps_tomorrow and not use_live:
-                day_offset = 1
                 dep_sec = deps_tomorrow[0]
-                dep_ts = int(
-                    datetime.fromtimestamp(ts, tz=MYT)
-                    .replace(hour=0, minute=0, second=0, microsecond=0)
-                    .timestamp()
-                    + (day_offset * 86400)
-                    + dep_sec
-                )
+                dep_ts = depart_midnight + 86400 + dep_sec
                 return self._build_scheduled_result(
                     dep_ts, walk_sec, depart_ts, ts, source_label="Scheduled · Rapid KL Timetable"
                 )
@@ -440,12 +445,7 @@ class TripPlanner:
             return self._no_bus_result(source_label, live_vehicles=len(vehicles))
 
         dep_sec = deps[0]
-        dep_ts = int(
-            datetime.fromtimestamp(ts, tz=MYT)
-            .replace(hour=0, minute=0, second=0, microsecond=0)
-            .timestamp()
-            + dep_sec
-        )
+        dep_ts = depart_midnight + dep_sec
         return self._build_scheduled_result(
             dep_ts, walk_sec, depart_ts, ts, source_label="Scheduled · Rapid KL Timetable"
         )
@@ -627,7 +627,13 @@ class TripPlanner:
             }
         ]
         if match["bus_arrival_ts"] is not None:
+            # Rain multipliers: bus ride slows, and the final walk from the
+            # alighting stop gets the same rain buffer as the boarding walk.
+            rain_bus = weather_info["rain_bus_factor"]
+            rain_walk = weather_info["rain_walk_factor"]
             ride_sec = best.get("bus_ride_sec")
+            if ride_sec is not None:
+                ride_sec = ride_sec * rain_bus
             route_info = self.gtfs.routes.get(route_id, {})
             route_label = route_info.get("route_short_name") or route_id
             if best.get("alighting_stop"):
@@ -645,7 +651,11 @@ class TripPlanner:
                 )
                 alight_ts = int(match["bus_arrival_ts"] + (ride_sec or 900))
                 if best.get("walk_from_alight"):
-                    walk_a_sec = float(best["walk_from_alight"]["base_walk_sec"])
+                    raw_a_sec = float(best["walk_from_alight"]["base_walk_sec"])
+                    walk_a_sec = max(
+                        raw_a_sec * rain_walk,
+                        raw_a_sec + weather_info["min_extra_walk_sec"],
+                    )
                     walk_a_min = max(1, round(walk_a_sec / 60.0))
                     itinerary.append(
                         {
@@ -690,7 +700,7 @@ class TripPlanner:
                 "safety_buffer_sec": SAFETY_BUFFER_SEC,
             },
             "walk_from_alight": best.get("walk_from_alight"),
-            "bus_ride_sec": best.get("bus_ride_sec"),
+            "bus_ride_sec": round(ride_sec, 1) if ride_sec is not None else best.get("bus_ride_sec"),
             "bus_ride_min": best.get("bus_ride_min"),
             "depart_time": depart_time,
             "depart_ts": depart_ts,

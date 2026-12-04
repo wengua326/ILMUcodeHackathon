@@ -219,6 +219,97 @@ def test_plan_custom_place_destination(planner):
     assert res["arrival_myt"] is None or ":" in res["arrival_myt"]
 
 
+def test_walk_from_alight_starts_at_alighting_stop(planner):
+    """Regression (review Blocker 2): the final walk must start at the ALIGHTING stop,
+    never the boarding stop."""
+    res = planner.plan(
+        "30000016", 3.1282, 101.6512,
+        dest_lat=3.1290, dest_lon=101.6435, dest_name="MRT Phileo Damansara",
+        depart_time="now",
+    )
+    assert res["walk_from_alight"] is not None, "custom place must compute a final walk"
+    geom = res["walk_from_alight"]["walk_geometry"]
+    assert len(geom) >= 2
+    first = geom[0]
+    alight = res["alighting_stop"]
+    board = res["boarding_stop"]
+    d_alight = haversine_m(first[0], first[1], alight["lat"], alight["lon"])
+    d_board = haversine_m(first[0], first[1], board["lat"], board["lon"])
+    assert d_alight < d_board, (
+        f"final walk must start at the alighting stop (d_alight={d_alight:.0f}m, "
+        f"d_board={d_board:.0f}m)"
+    )
+    # The final walk should be short (destination pin is right next to the station)
+    last = geom[-1]
+    d_dest = haversine_m(last[0], last[1], 3.1290, 101.6435)
+    assert d_dest < 200, f"final walk must end at the destination pin (got {d_dest:.0f}m away)"
+
+
+def test_next_day_departure_anchors_to_depart_day(planner):
+    """Regression (review Blocker 3): a next-day depart_time must anchor the scheduled
+    bus to the departure day's MYT midnight — positive wait, arrival after departure."""
+    # Fixed 'now' at 22:00 MYT on a known date: 2026-12-04 22:00 MYT == 1796402400
+    now_ts = 1796402400
+    res = planner.plan(
+        "30000016", 3.1282, 101.6512, dest_stop_id="12000750",
+        depart_time="08:30", now_ts=now_ts,
+    )
+    match = res["match"]
+    assert match["match_type"] == "Scheduled · Rapid KL Timetable"
+    # depart_ts must be tomorrow 08:30 MYT
+    assert match["depart_ts"] > now_ts
+    # Bus arrival must be AFTER the departure time (no negative waits)
+    assert match["bus_arrival_ts"] is not None
+    assert match["bus_arrival_ts"] > match["depart_ts"], (
+        f"bus_arrival_ts {match['bus_arrival_ts']} must be after depart_ts {match['depart_ts']}"
+    )
+    assert match["eta_sec"] > 0, f"eta_sec must be positive, got {match['eta_sec']}"
+    assert match["stop_wait_sec"] is not None and match["stop_wait_sec"] >= 0, (
+        f"stop_wait_sec must be non-negative, got {match['stop_wait_sec']}"
+    )
+    assert res["arrival_ts"] is not None and res["arrival_ts"] > match["depart_ts"]
+
+
+def test_same_day_late_departure_uses_todays_timetable(planner):
+    """A depart_time later today (before midnight) resolves on today's timetable with
+    positive wait time."""
+    now_ts = 1796402400  # 22:00 MYT
+    res = planner.plan(
+        "30000016", 3.1282, 101.6512, dest_stop_id="12000750",
+        depart_time="23:15", now_ts=now_ts,
+    )
+    match = res["match"]
+    assert match["match_type"] == "Scheduled · Rapid KL Timetable"
+    assert match["bus_arrival_ts"] > match["depart_ts"]
+    assert match["stop_wait_sec"] >= 0
+
+
+def test_replay_boarding_stop_sequence_disambiguation(mrtfeeder_store):
+    """build_replay_vehicles must honor boarding_stop_sequence for loop-repeated stops."""
+    rt = GTFSRealtimeClient()
+    # PERPUSTAKAAN UM occurs at seq #9 (dist ~4.9km) and seq #18 (~9.4km) on the T815 loop.
+    v_default, _ = rt.build_replay_vehicles(
+        mrtfeeder_store, "30000016", "12000797", replay_tick=0
+    )
+    v_seq18, _ = rt.build_replay_vehicles(
+        mrtfeeder_store, "30000016", "12000797", replay_tick=0, boarding_stop_sequence=18
+    )
+    v_seq9, _ = rt.build_replay_vehicles(
+        mrtfeeder_store, "30000016", "12000797", replay_tick=0, boarding_stop_sequence=9
+    )
+    # All three must produce buses; the seq-18 variant should place Bus 1 upstream of
+    # the seq-18 occurrence (~9.4km), i.e. farther along the loop than the seq-9 variant.
+    assert v_default and v_seq18 and v_seq9
+    pts = mrtfeeder_store.shapes.get("1000000306", [])
+    d18, _ = mrtfeeder_store.project_point_onto_shape(
+        "1000000306", v_seq18[0].lat, v_seq18[0].lon
+    )
+    d9, _ = mrtfeeder_store.project_point_onto_shape(
+        "1000000306", v_seq9[0].lat, v_seq9[0].lon
+    )
+    assert d18 > d9, f"seq-18 replay bus should be farther along the loop ({d18} vs {d9})"
+
+
 def test_plan_walk_geometry_follows_roads(planner):
     """The plan's walk_to_board must carry a multi-point road geometry when OSRM resolves."""
     res = planner.plan("30000016", 3.1282, 101.6512, dest_stop_id="12000750", depart_time="now")

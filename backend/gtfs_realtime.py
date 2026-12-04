@@ -199,6 +199,7 @@ class GTFSRealtimeClient:
         route_id: str,
         stop_id: str,
         replay_tick: int = 0,
+        boarding_stop_sequence: int | None = None,
         now_ts: int | None = None,
     ) -> tuple[list[LiveVehicle], dict[str, float]]:
         """Generate a deterministic peak-hour replay along the real Rapid KL GTFS polyline.
@@ -206,6 +207,8 @@ class GTFSRealtimeClient:
         Uses genuine Rapid KL shapes.txt geometry and stop_times.txt stop distances so judges
         testing outside 06:00–23:00 MYT can experience real Wait -> Get Ready -> Leave NOW flows.
         `replay_tick` advances 0..60 (each tick = ~15 seconds of simulated peak-hour progress).
+        `boarding_stop_sequence` disambiguates the exact loop occurrence for routes with
+        repeated stops (e.g. PERPUSTAKAAN UM seq #9 vs #18 on T815).
         Returns (vehicles, rolling_speeds_by_vehicle_id).
         """
         ts = now_ts or int(time.time())
@@ -213,10 +216,16 @@ class GTFSRealtimeClient:
         target_stop = None
 
         for shid in gtfs.route_shapes.get(route_id, []):
-            stop_obj = gtfs.find_stop_on_shape(shid, stop_id)
-            if stop_obj is not None:
+            occurrences = gtfs.find_stop_occurrences_on_shape(shid, stop_id)
+            if occurrences:
                 target_shape = shid
-                target_stop = stop_obj
+                if boarding_stop_sequence is not None:
+                    target_stop = next(
+                        (o for o in occurrences if o.stop_sequence == boarding_stop_sequence),
+                        occurrences[0],
+                    )
+                else:
+                    target_stop = occurrences[0]
                 break
 
         if not target_shape or not target_stop:

@@ -18,6 +18,7 @@
     destination: null, // {type: 'stop'|'place', stop_id?, lat?, lon?, name}
     departMode: "now", // 'now' | 'at'
     departTime: "08:30",
+    activePresetId: null,
     routes: [],
     presets: [],
     stops: [],
@@ -113,7 +114,7 @@
     $("select-route").addEventListener("change", async (e) => {
       const rid = e.target.value;
       if (rid) {
-        hasFitBoundsForRoute = null;
+        state.hasFitBoundsForRoute = null;
         await selectRoute(rid, null);
       }
     });
@@ -217,21 +218,25 @@
 
   async function refreshEta() {
     if (!state.routeId || !state.stopId) return;
-    const params = new URLSearchParams({
-      route_id: state.routeId,
-      stop_id: state.stopId,
-      user_lat: String(state.userLat),
-      user_lon: String(state.userLon),
-      demo_mode: String(state.demoMode),
-      replay_tick: String(state.replayTick),
-      simulate_rain: String(state.simulateRain),
-    });
-
     try {
-      const [etaRes, planRes] = await Promise.all([
-        fetch(`/api/eta?${params.toString()}`),
-        fetchPlan(),
-      ]);
+      // Fetch the plan first: it auto-detects the best boarding stop for the
+      // user's location, so /api/eta should use the resolved stop (not a stale one).
+      const planRes = await fetchPlan();
+      if (planRes && planRes.boarding_stop && planRes.boarding_stop.stop_id !== state.stopId) {
+        state.stopId = planRes.boarding_stop.stop_id;
+        $("select-stop").value = planRes.boarding_stop.stop_id;
+      }
+
+      const params = new URLSearchParams({
+        route_id: state.routeId,
+        stop_id: state.stopId,
+        user_lat: String(state.userLat),
+        user_lon: String(state.userLon),
+        demo_mode: String(state.demoMode),
+        replay_tick: String(state.replayTick),
+        simulate_rain: String(state.simulateRain),
+      });
+      const etaRes = await fetch(`/api/eta?${params.toString()}`);
       if (!etaRes.ok) throw new Error(`HTTP ${etaRes.status}`);
       const data = await etaRes.json();
       state.lastEtaResponse = data;
@@ -292,16 +297,17 @@
         lon: s.lon,
       }));
 
-    // 2. Popular landmark aliases (UM / Phileo area)
+    // 2. Popular landmark aliases (aligned with T815 stop locations)
     const landmarks = [
       { name: "MRT Phileo Damansara", lat: 3.129, lon: 101.6435 },
       { name: "Fakulti Sains Komputer UM", lat: 3.1282, lon: 101.6512 },
       { name: "Perpustakaan UM", lat: 3.1273, lon: 101.6536 },
       { name: "Pusat Sukan UM", lat: 3.1247, lon: 101.6519 },
       { name: "Kolej Kediaman 1 / 4 / 5 / 10 UM", lat: 3.1252, lon: 101.6566 },
-      { name: "Eastin Hotel", lat: 3.1268, lon: 101.6378 },
+      { name: "Eastin Hotel", lat: 3.1283, lon: 101.6429 },
       { name: "MAHSA University", lat: 3.1197, lon: 101.6428 },
       { name: "UIA PJ (Tiara Damansara)", lat: 3.1268, lon: 101.6378 },
+      { name: "Tiara Damansara", lat: 3.1268, lon: 101.6378 },
     ];
     const landmarkMatches = landmarks
       .filter((l) => l.name.toLowerCase().includes(qLower))
@@ -424,16 +430,18 @@
     state.presets.forEach((p) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = `preset-chip ${state.routeId === p.route_id ? "is-selected" : ""}`;
+      // All T815 presets share a route_id; highlight by preset id, not route match
+      btn.className = `preset-chip ${state.activePresetId === p.id ? "is-selected" : ""}`;
       const liveBadgeClass = p.live_bus_count > 0 ? "preset-live-count has-live" : "preset-live-count";
       btn.innerHTML = `
         <span>${escapeHtml(p.route_short_name)} · ${escapeHtml(p.stop_name.split(" ").slice(0, 3).join(" "))}</span>
         <span class="${liveBadgeClass}">${p.live_bus_count} live</span>
       `;
       btn.addEventListener("click", async () => {
+        state.activePresetId = p.id;
         state.userLat = p.user_lat;
         state.userLon = p.user_lon;
-        hasFitBoundsForRoute = null;
+        state.hasFitBoundsForRoute = null;
         $("select-route").value = p.route_id;
         await selectRoute(p.route_id, p.stop_id);
       });
@@ -643,7 +651,10 @@
       nudgeEl.classList.add("is-hidden");
     }
 
-    if (plan.arrival_myt) {
+    // Single arrival line: only add the frontend row when the backend itinerary
+    // did not already include one (it appends {"step": "arrive"} itself).
+    const backendHasArrive = (plan.itinerary || []).some((s) => s.step === "arrive");
+    if (plan.arrival_myt && !backendHasArrive) {
       const arriveRow = document.createElement("div");
       arriveRow.className = "plan-step plan-step-arrive is-strong";
       arriveRow.innerHTML = `
@@ -786,9 +797,9 @@
       dot.addTo(stopDotsLayer);
     });
 
-    if (bounds.length && hasFitBoundsForRoute !== state.routeId) {
+    if (bounds.length && state.hasFitBoundsForRoute !== state.routeId) {
       map.fitBounds(bounds, { padding: [26, 26], maxZoom: 15 });
-      hasFitBoundsForRoute = state.routeId;
+      state.hasFitBoundsForRoute = state.routeId;
     }
   }
 
@@ -984,7 +995,7 @@
       || state.routes.find((r) => r.live_bus_count > 0);
     if (!active) return;
     if (state.demoMode) setMode(false);
-    hasFitBoundsForRoute = null;
+    state.hasFitBoundsForRoute = null;
     $("select-route").value = active.route_id;
     await selectRoute(active.route_id, null);
   }
