@@ -580,8 +580,10 @@ class TripPlanner:
             dt_now = datetime.fromtimestamp(ts, tz=MYT)
             try:
                 hh, mm = depart_time.split(":")[:2]
+                if not (0 <= int(hh) <= 23 and 0 <= int(mm) <= 59):
+                    raise ValueError
                 dep_dt = dt_now.replace(
-                    hour=int(hh) % 24, minute=int(mm) % 60, second=0, microsecond=0
+                    hour=int(hh), minute=int(mm), second=0, microsecond=0
                 )
             except ValueError:
                 raise ValueError(f"Invalid depart_time {depart_time!r} (expected 'HH:MM')")
