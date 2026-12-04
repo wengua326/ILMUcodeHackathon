@@ -618,6 +618,9 @@ class TripPlanner:
         # Itinerary timing
         walk_min = max(1, round(walk_sec / 60.0))
         arrive_ts = None
+        # initialize before the match guard: line below references it even when
+        # no bus matched (bus_arrival_ts is None) — prevents UnboundLocalError
+        ride_sec = best.get("bus_ride_sec")
         itinerary: list[dict[str, Any]] = [
             {
                 "step": "walk",
@@ -631,7 +634,6 @@ class TripPlanner:
             # alighting stop gets the same rain buffer as the boarding walk.
             rain_bus = weather_info["rain_bus_factor"]
             rain_walk = weather_info["rain_walk_factor"]
-            ride_sec = best.get("bus_ride_sec")
             if ride_sec is not None:
                 ride_sec = ride_sec * rain_bus
             route_info = self.gtfs.routes.get(route_id, {})

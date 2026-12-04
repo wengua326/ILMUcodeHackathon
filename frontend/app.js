@@ -260,7 +260,16 @@
       maybeAutoShowAlternatives(data, planRes);
       if (state.altPanelOpen) refreshAlternatives();
     } catch (err) {
-      console.error("ETA fetch error", err);
+      if (err && err.message && /HTTP \d+/.test(err.message)) {
+        // Server responded with an error status (e.g. HTTP 404 unknown route) —
+        // the backend is reachable; the request itself was rejected.
+        console.error(`ETA HTTP error: ${err.message} for route ${state.routeId}`);
+      } else if (err instanceof TypeError) {
+        // fetch() throws TypeError on network failure / timeout — server unreachable.
+        console.error("ETA network error: server unreachable or timed out", err);
+      } else {
+        console.error("ETA fetch error", err);
+      }
       renderErrorState("Temporary timeout contacting ETA engine. Retrying shortly…");
     }
   }
@@ -790,9 +799,9 @@
         unavailableReason: nextBus.reason,
         rows: nextBus.available
           ? [
-              `${escapeHtml(nextBus.license_plate || "Scheduled departure")} at ${escapeHtml(nextBus.bus_arrival_myt)}`,
-              `Wait ~${nextBus.wait_min} min · board ${escapeHtml(nextBus.boarding_stop)}`,
-              `Arrive ~${escapeHtml(nextBus.eta_destination_myt)} · Leave ${escapeHtml(nextBus.optimal_leave_myt)}`,
+              `${nextBus.license_plate || "Scheduled departure"} at ${nextBus.bus_arrival_myt}`,
+              `Wait ~${nextBus.wait_min} min · board ${nextBus.boarding_stop}`,
+              `Arrive ~${nextBus.eta_destination_myt} · Leave ${nextBus.optimal_leave_myt}`,
             ]
           : [],
         fareLabel: nextBus.fare_label,
@@ -804,7 +813,7 @@
       buildAltCard({
         key: "um",
         icon: "🏫",
-        title: umBus.available ? `UM Shuttle Route ${escapeHtml(umBus.route_code)}` : "UM Shuttle Bus",
+        title: umBus.available ? `UM Shuttle Route ${umBus.route_code}` : "UM Shuttle Bus",
         badge: "UM Shuttle Schedule · Free",
         badgeCls: "tag-um",
         fastest: fastestKey === "um",
@@ -813,9 +822,9 @@
         unavailableReason: umBus.reason || (hasDest ? null : "Enter a destination to check the UM Shuttle"),
         rows: umBus.available
           ? [
-              `Board ${escapeHtml(umBus.boarding_stop)} (${umBus.walk_min} min walk)`,
-              `${escapeHtml(umBus.wait_label)} · ride ${umBus.ride_min} min`,
-              `Arrive ~${escapeHtml(umBus.eta_destination_myt)}`,
+              `Board ${umBus.boarding_stop} (${umBus.walk_min} min walk)`,
+              `${umBus.wait_label} · ride ${umBus.ride_min} min`,
+              `Arrive ~${umBus.eta_destination_myt}`,
             ]
           : [],
         fareLabel: umBus.fare_label,
@@ -837,8 +846,8 @@
         rows: grab.available
           ? [
               `${grab.drive_min} min drive · ${grab.distance_km} km`,
-              `Pickup ${escapeHtml(grab.pickup_min_label)} · arrive ~${escapeHtml(grab.eta_destination_myt)}`,
-              escapeHtml(grab.surge_note),
+              `Pickup ${grab.pickup_min_label} · arrive ~${grab.eta_destination_myt}`,
+              grab.surge_note,
             ]
           : [],
         fareLabel: grab.price_range_label,

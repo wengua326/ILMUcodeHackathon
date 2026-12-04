@@ -300,7 +300,10 @@ class AlternativesEngine:
             optimal_leave_ts = int(bus_arrival_ts - walk_sec - SAFETY_BUFFER_SEC)
             stop_wait_sec = bus_arrival_ts - int(depart_ts + walk_sec)
             ride_sec = (best.get("bus_ride_sec") or 900) * weather_info["rain_bus_factor"]
-            arrive_ts = int(bus_arrival_ts + ride_sec)
+            alight_walk_sec = self._alight_walk_sec(
+                best, dest_lat, dest_lon, weather_info
+            )
+            arrive_ts = int(bus_arrival_ts + ride_sec + alight_walk_sec)
             return {
                 "available": True,
                 "source_badge": source_label,
@@ -361,7 +364,10 @@ class AlternativesEngine:
             optimal_leave_ts = int(dep_ts - walk_sec - SAFETY_BUFFER_SEC)
             stop_wait_sec = dep_ts - int(depart_ts + walk_sec)
             ride_sec = (best.get("bus_ride_sec") or 900) * weather_info["rain_bus_factor"]
-            arrive_ts = int(dep_ts + ride_sec)
+            alight_walk_sec = self._alight_walk_sec(
+                best, dest_lat, dest_lon, weather_info
+            )
+            arrive_ts = int(dep_ts + ride_sec + alight_walk_sec)
             return {
                 "available": True,
                 "source_badge": "Scheduled · Rapid KL Timetable",
@@ -382,6 +388,26 @@ class AlternativesEngine:
             "reason": "No further Rapid KL departures found today at this stop",
             "source_badge": "Scheduled · Rapid KL Timetable",
         }
+
+    def _alight_walk_sec(
+        self,
+        best: dict[str, Any],
+        dest_lat: float | None,
+        dest_lon: float | None,
+        weather_info: dict[str, Any],
+    ) -> float:
+        """Rain-adjusted final walk from the alighting stop to a custom destination.
+
+        Returns 0 for stop destinations (the plan's walk_from_alight is None there).
+        """
+        walk_a = best.get("walk_from_alight")
+        if not walk_a or dest_lat is None or dest_lon is None:
+            return 0.0
+        raw_sec = float(walk_a.get("base_walk_sec", 0.0))
+        return max(
+            raw_sec * weather_info["rain_walk_factor"],
+            raw_sec + weather_info["min_extra_walk_sec"],
+        )
 
     # ------------------------------------------------------------------
     # Option B — UM Campus Shuttle (schedule-driven, never live GPS)
@@ -407,8 +433,11 @@ class AlternativesEngine:
         dt = datetime.fromtimestamp(depart_ts, tz=MYT)
         day_key = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"][dt.weekday()]
         day_map = {"mon": "Mon", "tue": "Tue", "wed": "Wed", "thu": "Thu", "fri": "Fri", "sat": "Sat", "sun": "Sun"}
+        depart_midnight = int(dt.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
 
-        best_route = None
+        # Evaluate ALL matching routes (skipping board_stop == alight_stop) and
+        # pick the earliest arrival, not the first in JSON order.
+        candidates: list[dict[str, Any]] = []
         for route in self.um_schedule.get("routes", []):
             board = alight = None
             best_board_d = best_alight_d = float("inf")
@@ -423,132 +452,145 @@ class AlternativesEngine:
                     alight = (i, stop)
             if board is None or alight is None:
                 continue
-            if alight[0] <= board[0] and not (
+            board_idx, board_stop = board
+            alight_idx, alight_stop = alight
+            if board_stop["stop_name"] == alight_stop["stop_name"] and board_idx == alight_idx:
+                continue  # boarding == alighting: no ride
+            if alight_idx <= board_idx and not (
                 route["stops"][0]["stop_name"] == route["stops"][-1]["stop_name"]
             ):
                 continue  # alighting must come after boarding (loop routes exempt)
-            best_route = (route, board, alight, best_board_d, best_alight_d)
-            break
 
-        if best_route is None:
-            return {
-                "available": False,
-                "reason": "UM Shuttle serves campus routes only",
-                "source_badge": "UM Shuttle Schedule · Free",
-            }
-
-        route, (board_idx, board_stop), (alight_idx, alight_stop), _, _ = best_route
-
-        # Day-of-week / operating-hours rules (honest unavailability reasons)
-        days = route.get("days", [])
-        days_label = "/".join(day_map.get(d, d) for d in days) if days else "weekdays"
-        hours = route.get("operating_hours", {})
-        start_sec = _hm_to_sec(hours.get("start", "07:30"))
-        end_sec = _hm_to_sec(hours.get("end", "22:00"))
-        now_sec = dt.hour * 3600 + dt.minute * 60
-        if day_key not in days:
-            return {
-                "available": False,
-                "reason": f"UM Shuttle Route {route['route_code']} operates {days_label} only",
-                "source_badge": "UM Shuttle Schedule · Free",
-            }
-        if not (start_sec <= now_sec <= end_sec):
-            return {
-                "available": False,
-                "reason": (
-                    f"UM Shuttle Route {route['route_code']} operates "
-                    f"{hours.get('start')}–{hours.get('end')} ({days_label})"
-                ),
-                "source_badge": "UM Shuttle Schedule · Free",
-            }
-        # Friday prayer suspension (documented exception)
-        if day_key == "fri" and 12 * 3600 + 30 * 60 <= now_sec <= 14 * 3600 + 30 * 60:
-            return {
-                "available": False,
-                "reason": "UM Shuttle suspended for Friday Prayer (12:30–14:30)",
-                "source_badge": "UM Shuttle Schedule · Free",
-            }
-
-        # Rain-adjusted walk to the UM boarding stop
-        walk = self.walking.estimate_walk(
-            user_lat, user_lon, board_stop["lat"], board_stop["lon"]
-        )
-        raw_walk_sec = float(walk["base_walk_sec"])
-        walk_sec = max(
-            raw_walk_sec * weather_info["rain_walk_factor"],
-            raw_walk_sec + weather_info["min_extra_walk_sec"],
-        )
-        ready_at_stop_ts = int(depart_ts + walk_sec + SAFETY_BUFFER_SEC)
-
-        # Next departure: fixed schedule first, then headway estimate
-        fixed = route.get("fixed_departures") or []
-        route_name = route.get("route_name", route["route_code"])
-        if fixed:
-            ready_sec = (
-                datetime.fromtimestamp(ready_at_stop_ts, tz=MYT)
-            )
-            ready_sec_of_day = ready_sec.hour * 3600 + ready_sec.minute * 60
-            # same-day fixed departures (seconds of day)
-            today_deps = sorted(_hm_to_sec(t) for t in fixed if _hm_to_sec(t) >= 0)
-            next_dep_sec = next((d for d in today_deps if d >= ready_sec_of_day), None)
-            if next_dep_sec is not None:
-                depart_midnight = int(
-                    dt.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+            # Day-of-week / operating-hours / Friday-prayer rules per route
+            days = route.get("days", [])
+            days_label = "/".join(day_map.get(d, d) for d in days) if days else "weekdays"
+            hours = route.get("operating_hours", {})
+            start_sec = _hm_to_sec(hours.get("start", "07:30"))
+            end_sec = _hm_to_sec(hours.get("end", "22:00"))
+            now_sec = dt.hour * 3600 + dt.minute * 60
+            if day_key not in days:
+                candidates.append(
+                    {"unavailable": f"UM Shuttle Route {route['route_code']} operates {days_label} only"}
                 )
-                dep_ts = depart_midnight + next_dep_sec
-                wait_sec = dep_ts - ready_at_stop_ts
-                wait_label = f"Next bus {_fmt_hm(dep_ts)}"
+                continue
+            if not (start_sec <= now_sec <= end_sec):
+                candidates.append(
+                    {
+                        "unavailable": (
+                            f"UM Shuttle Route {route['route_code']} operates "
+                            f"{hours.get('start')}–{hours.get('end')} ({days_label})"
+                        )
+                    }
+                )
+                continue
+            if day_key == "fri" and 12 * 3600 + 30 * 60 <= now_sec <= 14 * 3600 + 30 * 60:
+                candidates.append(
+                    {"unavailable": "UM Shuttle suspended for Friday Prayer (12:30–14:30)"}
+                )
+                continue
+
+            # Rain-adjusted walk to the UM boarding stop
+            walk = self.walking.estimate_walk(
+                user_lat, user_lon, board_stop["lat"], board_stop["lon"]
+            )
+            raw_walk_sec = float(walk["base_walk_sec"])
+            walk_sec = max(
+                raw_walk_sec * weather_info["rain_walk_factor"],
+                raw_walk_sec + weather_info["min_extra_walk_sec"],
+            )
+            ready_at_stop_ts = int(depart_ts + walk_sec + SAFETY_BUFFER_SEC)
+
+            # Next departure: fixed schedule first (shifted by the boarding stop's
+            # offset from UM Central — the schedule lists departure times AT UM
+            # Central), then headway estimate.
+            fixed = route.get("fixed_departures") or []
+            if fixed:
+                ready_dt = datetime.fromtimestamp(ready_at_stop_ts, tz=MYT)
+                ready_sec_of_day = (
+                    ready_dt.hour * 3600 + ready_dt.minute * 60 + ready_dt.second
+                )
+                board_offset_sec = int(board_stop.get("offset_min", 0)) * 60
+                # bus reaches this stop offset_min after leaving UM Central
+                today_deps = sorted(_hm_to_sec(t) for t in fixed if _hm_to_sec(t) >= 0)
+                next_dep_sec = next(
+                    (
+                        d + board_offset_sec
+                        for d in today_deps
+                        if d + board_offset_sec >= ready_sec_of_day
+                    ),
+                    None,
+                )
+                if next_dep_sec is not None:
+                    dep_ts = depart_midnight + next_dep_sec
+                    wait_sec = dep_ts - ready_at_stop_ts
+                    wait_label = f"Next bus {_fmt_hm(dep_ts)}"
+                else:
+                    # after the last departure today: first bus tomorrow (honest wait)
+                    dep_ts = depart_midnight + 86400 + today_deps[0] + board_offset_sec
+                    wait_sec = dep_ts - ready_at_stop_ts
+                    wait_label = f"Next bus tomorrow {fixed[0]}"
             else:
-                # after the last departure today: first bus tomorrow (honest wait)
-                dep_ts = (
-                    int(dt.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
-                    + 86400
-                    + today_deps[0]
+                headway = route.get("headway_min", {}).get("offpeak", 30)
+                mid_wait = headway * 60 / 2
+                wait_sec = int(mid_wait)
+                dep_ts = ready_at_stop_ts + wait_sec
+                wait_label = f"~every {headway} min (freq-based)"
+
+            # Ride duration from document offsets (fallback: haversine @ 15 km/h)
+            ride_min = alight_stop.get("offset_min", 0) - board_stop.get("offset_min", 0)
+            if ride_min <= 0:
+                d = haversine_m(
+                    board_stop["lat"], board_stop["lon"], alight_stop["lat"], alight_stop["lon"]
                 )
-                wait_sec = dep_ts - ready_at_stop_ts
-                wait_label = f"Next bus tomorrow {fixed[0]}"
-        else:
-            headway = route.get("headway_min", {}).get("offpeak", 30)
-            mid_wait = headway * 60 / 2
-            wait_sec = int(mid_wait)
-            dep_ts = ready_at_stop_ts + wait_sec
-            wait_label = f"~every {headway} min (freq-based)"
+                ride_min = max(1, round((d / 1000.0) / 15.0 * 60.0))
+            ride_sec = ride_min * 60 * weather_info["rain_bus_factor"]
 
-        # Ride duration from document offsets (fallback: haversine @ 15 km/h)
-        ride_min = alight_stop.get("offset_min", 0) - board_stop.get("offset_min", 0)
-        if ride_min <= 0:
-            d = haversine_m(
-                board_stop["lat"], board_stop["lon"], alight_stop["lat"], alight_stop["lon"]
+            # Final walk from the UM alighting stop to the destination
+            final_walk = self.walking.estimate_walk(
+                alight_stop["lat"], alight_stop["lon"], dest_lat, dest_lon
             )
-            ride_min = max(1, round((d / 1000.0) / 15.0 * 60.0))
-        ride_sec = ride_min * 60 * weather_info["rain_bus_factor"]
+            raw_final_sec = float(final_walk["base_walk_sec"])
+            final_sec = max(
+                raw_final_sec * weather_info["rain_walk_factor"],
+                raw_final_sec + weather_info["min_extra_walk_sec"],
+            )
 
-        # Final walk from the UM alighting stop to the destination
-        final_walk = self.walking.estimate_walk(
-            alight_stop["lat"], alight_stop["lon"], dest_lat, dest_lon
-        )
-        raw_final_sec = float(final_walk["base_walk_sec"])
-        final_sec = max(
-            raw_final_sec * weather_info["rain_walk_factor"],
-            raw_final_sec + weather_info["min_extra_walk_sec"],
-        )
+            arrive_ts = int(dep_ts + ride_sec + final_sec)
+            candidates.append(
+                {
+                    "available": True,
+                    "source_badge": "UM Shuttle Schedule · Free",
+                    "route_code": route["route_code"],
+                    "route_name": route.get("route_name", route["route_code"]),
+                    "boarding_stop": board_stop["stop_name"],
+                    "alighting_stop": alight_stop["stop_name"],
+                    "walk_min": max(1, round(walk_sec / 60.0)),
+                    "wait_label": wait_label,
+                    "ride_min": max(1, ride_min),
+                    "eta_destination_myt": _fmt_hm(arrive_ts),
+                    "eta_destination_ts": arrive_ts,
+                    "fare_label": "Free (UM Shuttle)",
+                    "cost_rm": 0.0,
+                    "total_wait_sec": max(0, round(arrive_ts - depart_ts)),
+                }
+            )
 
-        arrive_ts = int(dep_ts + ride_sec + final_sec)
+        available = [c for c in candidates if c.get("available")]
+        if available:
+            # Earliest arrival wins
+            best = min(available, key=lambda c: c["eta_destination_ts"])
+            return best
+        if candidates:
+            # matched routes exist but none operate now: show the honest reason
+            return {
+                "available": False,
+                "reason": candidates[0]["unavailable"],
+                "source_badge": "UM Shuttle Schedule · Free",
+            }
         return {
-            "available": True,
+            "available": False,
+            "reason": "UM Shuttle serves campus routes only",
             "source_badge": "UM Shuttle Schedule · Free",
-            "route_code": route["route_code"],
-            "route_name": route_name,
-            "boarding_stop": board_stop["stop_name"],
-            "alighting_stop": alight_stop["stop_name"],
-            "walk_min": max(1, round(walk_sec / 60.0)),
-            "wait_label": wait_label,
-            "ride_min": max(1, ride_min),
-            "eta_destination_myt": _fmt_hm(arrive_ts),
-            "eta_destination_ts": arrive_ts,
-            "fare_label": "Free (UM Shuttle)",
-            "cost_rm": 0.0,
-            "total_wait_sec": max(0, round(arrive_ts - depart_ts)),
         }
 
     # ------------------------------------------------------------------
@@ -608,7 +650,8 @@ class AlternativesEngine:
         if peak:
             low_mult, high_mult = 1.20, 1.60
         if weather_info["is_raining"]:
-            heavy = weather_info.get("condition", "").lower().find("heavy") >= 0 or weather_info.get("rain_intensity", 0) > 2
+            # WeatherService classifies heavy rain explicitly (precip >= 2 mm or heavy WMO codes)
+            heavy = bool(weather_info.get("is_heavy_rain"))
             if heavy:
                 low_mult += 0.35
                 high_mult += 0.60
