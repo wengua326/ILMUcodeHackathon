@@ -1,0 +1,127 @@
+{
+  "source_document": "Official UM Shuttle Bus Schedule (UM Bus infographic + UM TOUCH route tables, provided by user)",
+  "global_rules": {
+    "operating_hours": { "start": "07:30", "end": "22:00" },
+    "days": ["mon", "tue", "wed", "thu", "fri"],
+    "no_service": [
+      "Weekend (Saturday & Sunday)",
+      "Public holiday",
+      "Mid sem, semester break & study week",
+      "Friday Prayer (12:30 pm - 2:30 pm)"
+    ],
+    "base_headway_min": 30,
+    "notes": "Buses depart UM Central every 30 minutes until 16:30, then 17:10/17:40/18:00 (only AB/BA/E), then 19:00/20:00/21:00/22:00. First bus 07:30, last bus 22:00. Free for UM students & staff."
+  },
+  "routes": [
+    {
+      "route_code": "AB",
+      "route_name": "UM Central - API - KK12 - UM Central",
+      "days": ["mon", "tue", "wed", "thu", "fri"],
+      "operating_hours": { "start": "07:30", "end": "22:00" },
+      "headway_min": { "peak": 30, "offpeak": 30 },
+      "fixed_departures": ["07:30", "08:00", "08:30", "09:00", "09:30", "10:00", "10:30", "11:00", "11:30", "12:00", "12:30", "13:30", "14:00", "14:30", "15:00", "15:30", "16:00", "16:30", "17:10", "17:40", "18:00", "19:00", "20:00", "21:00", "22:00"],
+      "notes": "Free for UM students & staff. No service Fri 12:30-14:30 (Friday Prayer).",
+      "stops": [
+        { "stop_name": "UM Central", "lat": 3.11910, "lon": 101.65554, "offset_min": 0 },
+        { "stop_name": "Za'ba RC", "lat": 3.11975, "lon": 101.65293, "offset_min": 1 },
+        { "stop_name": "Tun Ahmad Zaidi RC", "lat": 3.12112, "lon": 101.65358, "offset_min": 2 },
+        { "stop_name": "Academy of Islamic Studies (API)", "lat": 3.12182, "lon": 101.65826, "offset_min": 5 },
+        { "stop_name": "Ungku Aziz RC", "lat": 3.12670, "lon": 101.65975, "offset_min": 7 },
+        { "stop_name": "Raja Dr Nazrin Shah RC", "lat": 3.12439, "lon": 101.65154, "offset_min": 8 },
+        { "stop_name": "Tunku Abdul Rahman RC", "lat": 3.11812, "lon": 101.65932, "offset_min": 11 },
+        { "stop_name": "Faculty of Engineering", "lat": 3.11910, "lon": 101.65554, "offset_min": 14 },
+        { "stop_name": "UM Central", "lat": 3.11910, "lon": 101.65554, "offset_min": 18 }
+      ]
+    },
+    {
+      "route_code": "BA",
+      "route_name": "UM Central - FS - KK5 - API - KK10 - UM Central",
+      "days": ["mon", "tue", "wed", "thu", "fri"],
+      "operating_hours": { "start": "07:30", "end": "22:00" },
+      "headway_min": { "peak": 30, "offpeak": 30 },
+      "fixed_departures": ["07:30", "08:00", "08:30", "09:00", "09:30", "10:00", "10:30", "11:00", "11:30", "12:00", "12:30", "13:30", "14:00", "14:30", "15:00", "15:30", "16:00", "16:30", "17:10", "17:40", "18:00", "19:00", "20:00", "21:00", "22:00"],
+      "notes": "Free for UM students & staff. No service Fri 12:30-14:30 (Friday Prayer).",
+      "stops": [
+        { "stop_name": "UM Central", "lat": 3.11910, "lon": 101.65554, "offset_min": 0 },
+        { "stop_name": "Centre for Foundation in Science", "lat": 3.12182, "lon": 101.65826, "offset_min": 3 },
+        { "stop_name": "Dayasari RC", "lat": 3.12455, "lon": 101.66009, "offset_min": 7 },
+        { "stop_name": "Academy of Islamic Studies (API)", "lat": 3.12182, "lon": 101.65826, "offset_min": 9 },
+        { "stop_name": "Tun Ahmad Zaidi RC", "lat": 3.12112, "lon": 101.65358, "offset_min": 12 },
+        { "stop_name": "Academy of Malay Studies", "lat": 3.12619, "lon": 101.65160, "offset_min": 13 },
+        { "stop_name": "Kurshiah / Bestari / Za'ba RC", "lat": 3.11975, "lon": 101.65293, "offset_min": 14 },
+        { "stop_name": "Faculty of Science", "lat": 3.12769, "lon": 101.65026, "offset_min": 15 },
+        { "stop_name": "UM Central", "lat": 3.11910, "lon": 101.65554, "offset_min": 20 }
+      ]
+    },
+    {
+      "route_code": "C",
+      "route_name": "UM Central - Angkasapuri - Bangsar South - Faculty of Engineering - UM Central",
+      "days": ["mon", "tue", "wed", "thu", "fri"],
+      "operating_hours": { "start": "07:30", "end": "22:00" },
+      "headway_min": { "peak": 30, "offpeak": 30 },
+      "fixed_departures": ["07:30", "08:00", "08:30", "09:00", "09:30", "10:00", "10:30", "11:00", "11:30", "12:00", "12:30", "13:30", "14:00", "14:30", "15:00", "15:30", "16:00", "16:30", "19:00", "20:00", "21:00", "22:00"],
+      "notes": "Free for UM students & staff. Serves off-campus (Angkasapuri, Pantai Permai, Bangsar South, Hillpark). No service Fri 12:30-14:30 (Friday Prayer).",
+      "stops": [
+        { "stop_name": "UM Central", "lat": 3.11910, "lon": 101.65554, "offset_min": 0 },
+        { "stop_name": "PASUM", "lat": 3.12112, "lon": 101.65358, "offset_min": 2 },
+        { "stop_name": "Centre for Foundation in Science", "lat": 3.12182, "lon": 101.65826, "offset_min": 3 },
+        { "stop_name": "Angkasapuri", "lat": 3.11961, "lon": 101.64320, "offset_min": 10 },
+        { "stop_name": "Pantai Permai", "lat": 3.11862, "lon": 101.66102, "offset_min": 12 },
+        { "stop_name": "Bangsar South", "lat": 3.11796, "lon": 101.64805, "offset_min": 16 },
+        { "stop_name": "Faculty of Engineering", "lat": 3.11910, "lon": 101.65554, "offset_min": 23 },
+        { "stop_name": "UM Central", "lat": 3.11910, "lon": 101.65554, "offset_min": 26 }
+      ]
+    },
+    {
+      "route_code": "D",
+      "route_name": "UM Central - International House - Rapid Stops (Seksyen 17 PJ) - KK13 - UM Central",
+      "days": ["mon", "tue", "wed", "thu", "fri"],
+      "operating_hours": { "start": "07:30", "end": "22:00" },
+      "headway_min": { "peak": 30, "offpeak": 30 },
+      "fixed_departures": ["07:30", "08:00", "08:30", "09:00", "09:30", "10:00", "10:30", "11:00", "11:30", "12:00", "12:30", "13:30", "14:00", "14:30", "15:00", "15:30", "16:00", "16:30", "19:00", "20:00", "21:00", "22:00"],
+      "notes": "Free for UM students & staff. Serves PJ Seksyen 16/17 Rapid stops. No service Fri 12:30-14:30 (Friday Prayer).",
+      "stops": [
+        { "stop_name": "UM Central", "lat": 3.11910, "lon": 101.65554, "offset_min": 0 },
+        { "stop_name": "Faculty of Engineering (West)", "lat": 3.11910, "lon": 101.65554, "offset_min": 1 },
+        { "stop_name": "International House", "lat": 3.12439, "lon": 101.65154, "offset_min": 6 },
+        { "stop_name": "Rapid Stop 1 - Flat SS17", "lat": 3.12339, "lon": 101.63402, "offset_min": 7 },
+        { "stop_name": "Rapid Stop 2 - S.K. Sri Damai", "lat": 3.12324, "lon": 101.62161, "offset_min": 8 },
+        { "stop_name": "Rapid Stop 3 - PJ 219 Happy Mansion Apartment", "lat": 3.12339, "lon": 101.63402, "offset_min": 9 },
+        { "stop_name": "Rapid Stop 4 - PJ 220 Happy Apartment Gate A", "lat": 3.12339, "lon": 101.63402, "offset_min": 10 },
+        { "stop_name": "Rapid Stop 5 - PJ 233 Shell 17/22", "lat": 3.12339, "lon": 101.63402, "offset_min": 11 },
+        { "stop_name": "Perumahan Seksyen 16", "lat": 3.12200, "lon": 101.63900, "offset_min": 13 },
+        { "stop_name": "Kolej Kediaman KK13", "lat": 3.12987, "lon": 101.65052, "offset_min": 17 },
+        { "stop_name": "UM Central", "lat": 3.11910, "lon": 101.65554, "offset_min": 21 }
+      ]
+    },
+    {
+      "route_code": "E",
+      "route_name": "UM Central - KK9 - FS - UM Central",
+      "days": ["mon", "tue", "wed", "thu", "fri"],
+      "operating_hours": { "start": "07:30", "end": "22:00" },
+      "headway_min": { "peak": 30, "offpeak": 30 },
+      "fixed_departures": ["07:30", "08:00", "08:30", "09:00", "09:30", "10:00", "10:30", "11:00", "11:30", "12:00", "12:30", "13:30", "14:00", "14:30", "15:00", "15:30", "16:00", "16:30", "17:10", "17:40", "18:00", "19:00", "20:00", "21:00", "22:00"],
+      "notes": "Free for UM students & staff. Short campus shuttle. No service Fri 12:30-14:30 (Friday Prayer).",
+      "stops": [
+        { "stop_name": "UM Central", "lat": 3.11910, "lon": 101.65554, "offset_min": 0 },
+        { "stop_name": "Tun Syed Zahiruddin RC", "lat": 3.12938, "lon": 101.66017, "offset_min": 3 },
+        { "stop_name": "Faculty of Science", "lat": 3.12769, "lon": 101.65026, "offset_min": 6 },
+        { "stop_name": "UM Central", "lat": 3.11910, "lon": 101.65554, "offset_min": 9 }
+      ]
+    },
+    {
+      "route_code": "13",
+      "route_name": "UM Central - KK13 - UM Central",
+      "days": ["mon", "tue", "wed", "thu", "fri"],
+      "operating_hours": { "start": "07:30", "end": "22:00" },
+      "headway_min": { "peak": 30, "offpeak": 30 },
+      "fixed_departures": ["07:30", "08:00", "08:30", "09:00", "09:30", "10:00", "10:30", "11:00", "11:30", "12:00", "12:30", "13:30", "14:00", "14:30", "15:00", "15:30", "16:00", "16:30", "19:00", "20:00", "21:00", "22:00"],
+      "notes": "Free for UM students & staff. Short shuttle to KK13. No service Fri 12:30-14:30 (Friday Prayer).",
+      "stops": [
+        { "stop_name": "UM Central", "lat": 3.11910, "lon": 101.65554, "offset_min": 0 },
+        { "stop_name": "Kolej Kediaman KK13", "lat": 3.12987, "lon": 101.65052, "offset_min": 3 },
+        { "stop_name": "UM Central", "lat": 3.11910, "lon": 101.65554, "offset_min": 7 }
+      ]
+    }
+  ]
+}

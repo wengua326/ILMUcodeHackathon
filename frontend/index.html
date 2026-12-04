@@ -157,6 +157,9 @@
 
         <!-- Inline action bar inside Hero -->
         <div class="hero-actions">
+          <button id="btn-missed-bus" class="secondary-action-btn" type="button">
+            Missed the bus?
+          </button>
           <button id="btn-gps-locate" class="secondary-action-btn" type="button">
             📍 Use my GPS
           </button>
@@ -187,6 +190,22 @@
           </div>
         </div>
       </article>
+
+      <!-- MISSED-BUS RESCUE PANEL (auto-shows on too_late / long wait / no buses) -->
+      <section id="alternatives-panel" class="panel alternatives-panel is-hidden" aria-labelledby="heading-alt">
+        <div class="panel-header">
+          <h2 id="heading-alt" class="panel-title">Missed-Bus Rescue — Compare Your Options</h2>
+          <button id="btn-close-alt" class="alt-close-btn" type="button" title="Close">×</button>
+        </div>
+        <p id="alt-context" class="panel-desc">You just missed a bus. Here are 3 practical ways to still make it:</p>
+        <div id="alt-cards" class="alt-cards">
+          <div class="skeleton-row"></div>
+          <div class="skeleton-row"></div>
+        </div>
+        <p id="alt-dest-note" class="alt-dest-note is-hidden">
+          Enter a destination above to compare UM Shuttle &amp; Grab estimate.
+        </p>
+      </section>
 
       <!-- UPCOMING BUSES -->
       <section class="panel" aria-labelledby="heading-buses">
