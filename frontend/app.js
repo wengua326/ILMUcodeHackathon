@@ -19,6 +19,10 @@
     departMode: "now", // 'now' | 'at'
     departTime: "08:30",
     activePresetId: null,
+    // Missed-Bus Rescue state
+    altPanelOpen: false,
+    altPanelAutoShown: false,
+    lastAltResponse: null,
     routes: [],
     presets: [],
     stops: [],
@@ -107,6 +111,8 @@
     $("btn-gps-locate").addEventListener("click", requestUserGPS);
     $("btn-recenter").addEventListener("click", recenterMap);
     $("btn-jump-live").addEventListener("click", jumpToActiveLiveRoute);
+    $("btn-missed-bus").addEventListener("click", toggleAlternativesPanel);
+    $("btn-close-alt").addEventListener("click", () => setAlternativesPanel(false, true));
 
     $("route-search").addEventListener("input", renderRouteSelect);
     $("chk-live-only").addEventListener("change", renderRouteSelect);
@@ -249,6 +255,10 @@
         state.lastPlanResponse = null;
         $("plan-summary").classList.add("is-hidden");
       }
+      // Missed-Bus Rescue: auto-show on too_late / long wait / no buses;
+      // keep the panel fresh while it is open
+      maybeAutoShowAlternatives(data, planRes);
+      if (state.altPanelOpen) refreshAlternatives();
     } catch (err) {
       console.error("ETA fetch error", err);
       renderErrorState("Temporary timeout contacting ETA engine. Retrying shortly…");
@@ -677,6 +687,208 @@
       highlightTargetStopFromPlan(plan);
     }
     drawWalkGeometryFromPlan(plan);
+  }
+
+  // ------------------------------------------------------------------------
+  // Missed-Bus Rescue Panel (Next T815 vs UM Shuttle vs Estimated GrabCar)
+  // ------------------------------------------------------------------------
+  function toggleAlternativesPanel() {
+    setAlternativesPanel(!state.altPanelOpen, false);
+  }
+
+  function setAlternativesPanel(open, userClosed) {
+    state.altPanelOpen = open;
+    if (userClosed) state.altPanelAutoShown = true; // respect manual close
+    $("alternatives-panel").classList.toggle("is-hidden", !open);
+    $("btn-missed-bus").classList.toggle("is-on", open);
+    if (open) refreshAlternatives();
+  }
+
+  async function refreshAlternatives() {
+    const params = new URLSearchParams({
+      route_id: state.routeId,
+      user_lat: String(state.userLat),
+      user_lon: String(state.userLon),
+      depart_time: state.departMode === "now" ? "now" : state.departTime,
+      demo_mode: String(state.demoMode),
+      replay_tick: String(state.replayTick),
+      simulate_rain: String(state.simulateRain),
+    });
+    if (state.destination) {
+      if (state.destination.type === "stop") {
+        params.set("dest_stop_id", state.destination.stop_id);
+      } else {
+        params.set("dest_lat", String(state.destination.lat));
+        params.set("dest_lon", String(state.destination.lon));
+        if (state.destination.name) params.set("dest_name", state.destination.name);
+      }
+    }
+    // Pass the current primary bus as the missed trip so the engine skips it
+    const primaryBus = state.lastEtaResponse?.upcoming_buses?.[0];
+    if (primaryBus && primaryBus.trip_id) {
+      params.set("missed_trip_id", primaryBus.trip_id);
+    }
+
+    try {
+      const res = await fetch(`/api/alternatives?${params.toString()}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      state.lastAltResponse = data;
+      renderAlternatives(data);
+    } catch (err) {
+      console.error("Alternatives fetch error", err);
+    }
+  }
+
+  // Auto-show the panel when the commuter missed the bus or faces a long wait
+  function maybeAutoShowAlternatives(etaData, planData) {
+    if (!state.altPanelOpen && !state.altPanelAutoShown) {
+      const decisionState = etaData?.decision?.state;
+      const stopWaitMin = planData?.match?.stop_wait_min;
+      const noBuses = (etaData?.upcoming_buses || []).length === 0;
+      const longWait = typeof stopWaitMin === "number" && stopWaitMin > 20;
+      if (decisionState === "too_late" || longWait || noBuses) {
+        state.altPanelAutoShown = true;
+        setAlternativesPanel(true, false);
+      }
+    }
+  }
+
+  function renderAlternatives(data) {
+    const cardsBox = $("alt-cards");
+    const destNote = $("alt-dest-note");
+    cardsBox.innerHTML = "";
+
+    const nextBus = data.next_bus || {};
+    const umBus = data.um_bus || {};
+    const grab = data.grab || {};
+    const hasDest = data.has_destination;
+
+    // Fastest / Cheapest tags
+    const options = [];
+    if (nextBus.available) options.push({ key: "bus", ts: nextBus.eta_destination_ts, cost: nextBus.cost_rm });
+    if (umBus.available) options.push({ key: "um", ts: umBus.eta_destination_ts, cost: umBus.cost_rm });
+    if (grab.available) options.push({ key: "grab", ts: grab.eta_destination_ts, cost: grab.cost_rm });
+    const fastestKey = options.length > 1
+      ? options.reduce((a, b) => (a.ts <= b.ts ? a : b)).key
+      : null;
+    const cheapestKey = options.length > 1
+      ? options.reduce((a, b) => (a.cost <= b.cost ? a : b)).key
+      : null;
+
+    // --- Card 1: Next T815 Bus ---
+    cardsBox.appendChild(
+      buildAltCard({
+        key: "bus",
+        icon: "🚌",
+        title: "Next Bus (T815 route)",
+        badge: nextBus.source_badge || "Scheduled · Rapid KL Timetable",
+        badgeCls: badgeClassFor(nextBus.source_badge),
+        fastest: fastestKey === "bus",
+        cheapest: cheapestKey === "bus",
+        available: nextBus.available,
+        unavailableReason: nextBus.reason,
+        rows: nextBus.available
+          ? [
+              `${escapeHtml(nextBus.license_plate || "Scheduled departure")} at ${escapeHtml(nextBus.bus_arrival_myt)}`,
+              `Wait ~${nextBus.wait_min} min · board ${escapeHtml(nextBus.boarding_stop)}`,
+              `Arrive ~${escapeHtml(nextBus.eta_destination_myt)} · Leave ${escapeHtml(nextBus.optimal_leave_myt)}`,
+            ]
+          : [],
+        fareLabel: nextBus.fare_label,
+      })
+    );
+
+    // --- Card 2: UM Shuttle ---
+    cardsBox.appendChild(
+      buildAltCard({
+        key: "um",
+        icon: "🏫",
+        title: umBus.available ? `UM Shuttle Route ${escapeHtml(umBus.route_code)}` : "UM Shuttle Bus",
+        badge: "UM Shuttle Schedule · Free",
+        badgeCls: "tag-um",
+        fastest: fastestKey === "um",
+        cheapest: cheapestKey === "um",
+        available: umBus.available,
+        unavailableReason: umBus.reason || (hasDest ? null : "Enter a destination to check the UM Shuttle"),
+        rows: umBus.available
+          ? [
+              `Board ${escapeHtml(umBus.boarding_stop)} (${umBus.walk_min} min walk)`,
+              `${escapeHtml(umBus.wait_label)} · ride ${umBus.ride_min} min`,
+              `Arrive ~${escapeHtml(umBus.eta_destination_myt)}`,
+            ]
+          : [],
+        fareLabel: umBus.fare_label,
+      })
+    );
+
+    // --- Card 3: GrabCar (Estimated) ---
+    cardsBox.appendChild(
+      buildAltCard({
+        key: "grab",
+        icon: "🚕",
+        title: "GrabCar",
+        badge: "Estimated",
+        badgeCls: "tag-estimated",
+        fastest: fastestKey === "grab",
+        cheapest: cheapestKey === "grab",
+        available: grab.available,
+        unavailableReason: grab.reason || (hasDest ? null : "Enter a destination for a Grab estimate"),
+        rows: grab.available
+          ? [
+              `${grab.drive_min} min drive · ${grab.distance_km} km`,
+              `Pickup ${escapeHtml(grab.pickup_min_label)} · arrive ~${escapeHtml(grab.eta_destination_myt)}`,
+              escapeHtml(grab.surge_note),
+            ]
+          : [],
+        fareLabel: grab.price_range_label,
+        actionUrl: grab.open_grab_url,
+        actionLabel: "Open Grab ↗",
+      })
+    );
+
+    destNote.classList.toggle("is-hidden", hasDest);
+  }
+
+  function badgeClassFor(sourceBadge) {
+    if (!sourceBadge) return "tag-scheduled";
+    if (sourceBadge === "Live GPS") return "tag-live";
+    if (sourceBadge.includes("Replay")) return "tag-replay";
+    if (sourceBadge.includes("UM Shuttle")) return "tag-um";
+    return "tag-scheduled";
+  }
+
+  function buildAltCard(opts) {
+    const card = document.createElement("div");
+    card.className = `alt-card ${opts.available ? "" : "is-unavailable"}`;
+    const tagBadges = [];
+    if (opts.fastest) tagBadges.push('<span class="alt-tag is-fastest">Fastest</span>');
+    if (opts.cheapest) tagBadges.push('<span class="alt-tag is-cheapest">Cheapest</span>');
+
+    const rowsHtml = (opts.rows || [])
+      .map((r) => `<span class="alt-row">${escapeHtml(r)}</span>`)
+      .join("");
+
+    card.innerHTML = `
+      <div class="alt-card-head">
+        <span class="alt-icon" aria-hidden="true">${opts.icon}</span>
+        <span class="alt-title">${opts.title}</span>
+        <span class="tag ${opts.badgeCls}">${escapeHtml(opts.badge)}</span>
+      </div>
+      ${tagBadges.length ? `<div class="alt-tag-row">${tagBadges.join("")}</div>` : ""}
+      ${
+        opts.available
+          ? `<div class="alt-rows">${rowsHtml}</div>
+             ${opts.fareLabel ? `<div class="alt-fare">${escapeHtml(opts.fareLabel)}</div>` : ""}
+             ${
+               opts.actionUrl
+                 ? `<a class="alt-action-btn" href="${escapeHtml(opts.actionUrl)}" target="_blank" rel="noopener">${escapeHtml(opts.actionLabel)}</a>`
+                 : ""
+             }`
+          : `<div class="alt-rows"><span class="alt-reason">${escapeHtml(opts.unavailableReason || "Not available")}</span></div>`
+      }
+    `;
+    return card;
   }
 
   function addAlertBanner(container, cls, text) {

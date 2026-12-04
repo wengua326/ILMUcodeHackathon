@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .bot import JomBasTelegramBot
+from .alternatives import AlternativesEngine
 from .config import (
     COMMUTE_PRESETS,
     ENABLE_TELEGRAM_BOT,
@@ -54,6 +55,13 @@ eta_engine = ETAEngine(
 trip_planner = TripPlanner(
     gtfs=gtfs_store,
     rt=rt_client,
+    walking=walking_service,
+    weather=weather_service,
+)
+alternatives_engine = AlternativesEngine(
+    gtfs=gtfs_store,
+    rt=rt_client,
+    planner=trip_planner,
     walking=walking_service,
     weather=weather_service,
 )
@@ -291,6 +299,45 @@ def api_plan(
             dest_lon=dest_lon,
             dest_name=dest_name,
             depart_time=depart_time,
+            demo_mode=demo_mode,
+            replay_tick=replay_tick,
+            simulate_rain=simulate_rain,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@app.get("/api/alternatives")
+def api_alternatives(
+    route_id: str = Query(default="30000016"),
+    user_lat: float = Query(..., ge=-90, le=90),
+    user_lon: float = Query(..., ge=-180, le=180),
+    dest_stop_id: str | None = Query(default=None),
+    dest_lat: float | None = Query(default=None, ge=-90, le=90),
+    dest_lon: float | None = Query(default=None, ge=-180, le=180),
+    dest_name: str | None = Query(default=None, max_length=160),
+    depart_time: str = Query(default="now", max_length=8),
+    missed_trip_id: str | None = Query(default=None, max_length=64),
+    demo_mode: bool = Query(default=False),
+    replay_tick: int = Query(default=0, ge=0, le=10000),
+    simulate_rain: bool = Query(default=False),
+) -> dict[str, Any]:
+    """Missed-Bus Rescue: Next T815 vs UM Shuttle vs Estimated GrabCar comparison."""
+    if route_id not in gtfs_store.routes:
+        raise HTTPException(status_code=404, detail=f"Unknown route_id: {route_id}")
+    if dest_stop_id and dest_stop_id not in gtfs_store.stops:
+        raise HTTPException(status_code=404, detail=f"Unknown dest_stop_id: {dest_stop_id}")
+    try:
+        return alternatives_engine.evaluate(
+            route_id=route_id,
+            user_lat=user_lat,
+            user_lon=user_lon,
+            dest_stop_id=dest_stop_id,
+            dest_lat=dest_lat,
+            dest_lon=dest_lon,
+            dest_name=dest_name,
+            depart_time=depart_time,
+            missed_trip_id=missed_trip_id,
             demo_mode=demo_mode,
             replay_tick=replay_tick,
             simulate_rain=simulate_rain,
