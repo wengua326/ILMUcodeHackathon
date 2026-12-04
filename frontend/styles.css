@@ -1512,3 +1512,69 @@ select:focus {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================================================
+   Compact circular bus icon markers (details on click only)
+   ========================================================================== */
+.bus-icon-marker {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0057b8; /* Rapid KL blue */
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.35);
+}
+
+.bus-icon-marker.is-replay {
+  background: #b45309; /* Signal amber */
+}
+
+.bus-icon-marker.is-muted {
+  background: #64748b; /* Muted slate: passed / opposite direction */
+  opacity: 0.85;
+}
+
+.bus-icon-marker svg {
+  display: block;
+}
+
+/* Leaflet popup card for bus details */
+.bus-popup-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.bus-popup-route {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.85rem;
+  color: #0057b8;
+}
+
+.bus-popup-plate {
+  font-weight: 700;
+  font-size: 0.85rem;
+  color: var(--ink-primary, #0f172a);
+}
+
+.tag-muted {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.bus-popup-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.bus-popup-row {
+  font-size: 0.78rem;
+  color: var(--ink-secondary, #475569);
+}

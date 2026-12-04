@@ -1115,23 +1115,64 @@
 
     (data.all_route_vehicles || []).forEach((v) => {
       const up = upcomingById.get(v.vehicle_id);
-      const label = up ? `${data.route.route_short_name} · ${up.eta_range_label}` : v.license_plate;
-      const cls = v.is_replay ? "bus-marker-badge is-replay" : "bus-marker-badge";
+      // Clean compact circular bus icon — color by role, details only on click
       const marker = L.marker([v.lat, v.lon], {
         icon: L.divIcon({
-          className: "bus-marker-wrapper",
-          html: `<div class="${cls}">${escapeHtml(label)}</div>`,
-          iconSize: [110, 24],
-          iconAnchor: [55, 12],
+          className: "",
+          html: busIconHtml(v.is_replay, Boolean(up)),
+          iconSize: [30, 30],
+          iconAnchor: [15, 15],
+          popupAnchor: [0, -16],
         }),
         zIndexOffset: 800,
       });
-      const popupText = up
-        ? `<strong>${escapeHtml(v.license_plate)}</strong><br/>${escapeHtml(up.context_line)}<br/>Effective speed: ${up.v_effective_kmh} km/h`
-        : `<strong>${escapeHtml(v.license_plate)}</strong><br/>On route (passed stop or opposite direction)`;
-      marker.bindPopup(popupText);
+      marker.bindPopup(busPopupHtml(data, v, up));
       marker.addTo(busMarkersLayer);
     });
+  }
+
+  // Crisp inline SVG bus glyph inside a 30x30 circular marker (no text on icon)
+  function busIconHtml(isReplay, isApproaching) {
+    const cls = isReplay
+      ? "bus-icon-marker is-replay"
+      : isApproaching
+        ? "bus-icon-marker is-live"
+        : "bus-icon-marker is-muted";
+    return `<div class="${cls}">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <path fill="#ffffff" d="M6 2c-1.1 0-2 .9-2 2v12c0 .9.6 1.6 1.4 1.9L4 21l1.5.6L7 18h10l1.5 3.6L20 21l-.4-3.1c.8-.3 1.4-1 1.4-1.9V4c0-1.1-.9-2-2-2H6zm-1 4h14v5H5V6zm2.5 8.5c.8 0 1.5.7 1.5 1.5s-.7 1.5-1.5 1.5S6 16.8 6 16s.7-1.5 1.5-1.5zm9 0c.8 0 1.5.7 1.5 1.5s-.7 1.5-1.5 1.5-1.5-.7-1.5-1.5.7-1.5 1.5-1.5z"/>
+      </svg>
+    </div>`;
+  }
+
+  // Structured popup card shown only when the user clicks a bus icon
+  function busPopupHtml(data, v, up) {
+    const routeName = data.route ? data.route.route_short_name : "";
+    const badge = v.is_replay
+      ? '<span class="tag tag-replay">Replay</span>'
+      : up
+        ? '<span class="tag tag-live">Live GPS</span>'
+        : '<span class="tag tag-muted">Passed</span>';
+    const header = `<div class="bus-popup-head">
+        <span class="bus-popup-route">${escapeHtml(routeName)}</span>
+        <span class="bus-popup-plate">${escapeHtml(v.license_plate)}</span>
+        ${badge}
+      </div>`;
+    if (up) {
+      const rows = [
+        `${up.eta_range_label} · ${up.stops_away} stop${up.stops_away === 1 ? "" : "s"} away · ${up.distance_remaining_km} km`,
+        `${up.v_effective_kmh} km/h effective speed`,
+        `GPS updated ${up.ping_age_sec}s ago`,
+      ]
+        .map((r) => `<div class="bus-popup-row">${escapeHtml(r)}</div>`)
+        .join("");
+      return `${header}<div class="bus-popup-body">${rows}</div>`;
+    }
+    const ageSec = Math.max(0, Math.round((Date.now() / 1000) - v.timestamp));
+    return `${header}<div class="bus-popup-body">
+      <div class="bus-popup-row">On route (passed boarding stop or different direction)</div>
+      <div class="bus-popup-row">GPS updated ${ageSec}s ago</div>
+    </div>`;
   }
 
   function recenterMap() {

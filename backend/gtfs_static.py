@@ -363,6 +363,19 @@ class GTFSStaticStore:
             ]
         return active
 
+    def get_trip_end_sec(self, trip_id: str) -> int | None:
+        """Final stop's scheduled arrival/departure seconds-of-day for a trip.
+
+        Supports GTFS 24:xx:xx post-midnight times (returned as-is, i.e. > 86400).
+        """
+        rows = self.trip_stop_times.get(trip_id)
+        if not rows:
+            return None
+        last = rows[-1]
+        dep = last[3] or last[2]  # (seq, stop_id, arrival, departure)
+        sec = _hms_to_sec(dep)
+        return sec if sec >= 0 else None
+
     def normalize_route_id(self, trip_id: str, rt_route_id: str) -> str:
         """Map a GTFS-RT route_id (often the route code, e.g. 'T815') to the static route_id.
 
