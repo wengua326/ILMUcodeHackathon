@@ -14,12 +14,19 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .bot import JomBasTelegramBot
-from .config import COMMUTE_PRESETS, GTFS_CATEGORY, REPO_ROOT, TELEGRAM_BOT_TOKEN
+from .config import (
+    COMMUTE_PRESETS,
+    ENABLE_TELEGRAM_BOT,
+    GTFS_CATEGORY,
+    REPO_ROOT,
+    TELEGRAM_BOT_TOKEN,
+)
 from .db import Database
 from .eta_engine import ETAEngine
 from .gtfs_realtime import GTFSRealtimeClient
 from .gtfs_static import GTFSStaticStore
 from .poller import BackgroundPoller
+from .trip_planner import TripPlanner
 from .walking import WalkingService
 from .weather import WeatherService
 
@@ -44,11 +51,19 @@ eta_engine = ETAEngine(
     walking=walking_service,
     db=db,
 )
+trip_planner = TripPlanner(
+    gtfs=gtfs_store,
+    rt=rt_client,
+    walking=walking_service,
+    weather=weather_service,
+)
+# Telegram bot is dormant by default (ENABLE_TELEGRAM_BOT=false); code kept for
+# later re-enabling for hackathon real-user proof.
 telegram_bot = JomBasTelegramBot(
     gtfs=gtfs_store,
     eta_engine=eta_engine,
     db=db,
-    token=TELEGRAM_BOT_TOKEN,
+    token=TELEGRAM_BOT_TOKEN if ENABLE_TELEGRAM_BOT else "",
 )
 poller = BackgroundPoller(
     gtfs=gtfs_store,
@@ -68,10 +83,13 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         logger.warning("Initial live poll warning: %s", exc)
     poller.start()
-    try:
-        await telegram_bot.start()
-    except Exception as exc:
-        logger.warning("Telegram bot startup warning: %s", exc)
+    if ENABLE_TELEGRAM_BOT and TELEGRAM_BOT_TOKEN:
+        try:
+            await telegram_bot.start()
+        except Exception as exc:
+            logger.warning("Telegram bot startup warning: %s", exc)
+    else:
+        logger.info("Telegram bot dormant (ENABLE_TELEGRAM_BOT not set).")
     yield
     await poller.stop()
     await telegram_bot.stop()
@@ -116,7 +134,7 @@ def api_health() -> dict[str, Any]:
         "active_routes_count": len(active_counts),
         "last_polled_at": rt_client.last_fetched_at,
         "poll_count": poller.poll_count,
-        "telegram_bot_enabled": bool(TELEGRAM_BOT_TOKEN),
+        "telegram_bot_enabled": bool(ENABLE_TELEGRAM_BOT and TELEGRAM_BOT_TOKEN),
         "last_rt_error": rt_client.last_error,
     }
 
@@ -233,6 +251,52 @@ def api_create_checkin(payload: CheckinRequest) -> dict[str, Any]:
 @app.get("/api/stats")
 def api_stats(user_id: str | None = Query(default=None)) -> dict[str, Any]:
     return db.get_usage_stats(user_id=user_id)
+
+
+@app.get("/api/geocode")
+def api_geocode(
+    q: str = Query(..., min_length=2, max_length=96),
+    limit: int = Query(default=5, ge=1, le=5),
+) -> dict[str, Any]:
+    """Free-text place search via OpenStreetMap Nominatim, bounded to KL/PJ."""
+    results = trip_planner.geocode(q, limit=limit)
+    return {"query": q, "results": results}
+
+
+@app.get("/api/plan")
+def api_plan(
+    route_id: str = Query(default="30000016"),
+    user_lat: float = Query(..., ge=-90, le=90),
+    user_lon: float = Query(..., ge=-180, le=180),
+    dest_stop_id: str | None = Query(default=None),
+    dest_lat: float | None = Query(default=None, ge=-90, le=90),
+    dest_lon: float | None = Query(default=None, ge=-180, le=180),
+    dest_name: str | None = Query(default=None, max_length=160),
+    depart_time: str = Query(default="now", max_length=8),
+    demo_mode: bool = Query(default=False),
+    replay_tick: int = Query(default=0, ge=0, le=10000),
+    simulate_rain: bool = Query(default=False),
+) -> dict[str, Any]:
+    if route_id not in gtfs_store.routes:
+        raise HTTPException(status_code=404, detail=f"Unknown route_id: {route_id}")
+    if dest_stop_id and dest_stop_id not in gtfs_store.stops:
+        raise HTTPException(status_code=404, detail=f"Unknown dest_stop_id: {dest_stop_id}")
+    try:
+        return trip_planner.plan(
+            route_id=route_id,
+            user_lat=user_lat,
+            user_lon=user_lon,
+            dest_stop_id=dest_stop_id,
+            dest_lat=dest_lat,
+            dest_lon=dest_lon,
+            dest_name=dest_name,
+            depart_time=depart_time,
+            demo_mode=demo_mode,
+            replay_tick=replay_tick,
+            simulate_rain=simulate_rain,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
 
 # Serve static frontend assets cleanly from the same origin (zero CORS/login barriers)

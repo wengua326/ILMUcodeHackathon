@@ -82,7 +82,13 @@ def _interpolate_along_shape(
 
 
 class GTFSRealtimeClient:
-    """Polls Rapid KL GTFS-RT, tracks rolling 5-ping speed windows, and provides Replay Mode."""
+    """Polls Rapid KL GTFS-RT, tracks rolling 5-ping speed windows, and provides Replay Mode.
+
+    The realtime feed reports `vehicle.trip.route_id` as the route CODE (e.g. "T815"),
+    not the static route_id (e.g. "30000016"). The client accepts an optional
+    `gtfs` store at fetch time to normalize incoming route_ids so live vehicles
+    match GTFS Static routes cleanly.
+    """
 
     def __init__(self, max_pings: int = 5) -> None:
         self.max_pings = max_pings
@@ -92,7 +98,7 @@ class GTFSRealtimeClient:
         # vehicle_id -> deque of recent distinct-timestamp VehiclePing
         self._ping_history: dict[str, deque[VehiclePing]] = {}
 
-    def fetch_live(self) -> list[LiveVehicle]:
+    def fetch_live(self, gtfs: GTFSStaticStore | None = None) -> list[LiveVehicle]:
         """Fetch live vehicle positions from api.data.gov.my protobuf feed."""
         now = int(time.time())
         try:
@@ -113,11 +119,17 @@ class GTFSRealtimeClient:
                 vid = v.vehicle.id or v.vehicle.license_plate or entity.id
                 plate = v.vehicle.license_plate or vid
                 ts = int(v.timestamp) if v.timestamp else now
+                raw_route_id = str(v.trip.route_id or "")
+                route_id = (
+                    gtfs.normalize_route_id(str(v.trip.trip_id or ""), raw_route_id)
+                    if gtfs is not None
+                    else raw_route_id
+                )
                 vehicle = LiveVehicle(
                     vehicle_id=str(vid),
                     license_plate=str(plate),
                     trip_id=str(v.trip.trip_id or ""),
-                    route_id=str(v.trip.route_id or ""),
+                    route_id=route_id,
                     lat=float(pos.latitude),
                     lon=float(pos.longitude),
                     bearing=float(pos.bearing or 0.0),
@@ -187,6 +199,7 @@ class GTFSRealtimeClient:
         route_id: str,
         stop_id: str,
         replay_tick: int = 0,
+        boarding_stop_sequence: int | None = None,
         now_ts: int | None = None,
     ) -> tuple[list[LiveVehicle], dict[str, float]]:
         """Generate a deterministic peak-hour replay along the real Rapid KL GTFS polyline.
@@ -194,6 +207,8 @@ class GTFSRealtimeClient:
         Uses genuine Rapid KL shapes.txt geometry and stop_times.txt stop distances so judges
         testing outside 06:00–23:00 MYT can experience real Wait -> Get Ready -> Leave NOW flows.
         `replay_tick` advances 0..60 (each tick = ~15 seconds of simulated peak-hour progress).
+        `boarding_stop_sequence` disambiguates the exact loop occurrence for routes with
+        repeated stops (e.g. PERPUSTAKAAN UM seq #9 vs #18 on T815).
         Returns (vehicles, rolling_speeds_by_vehicle_id).
         """
         ts = now_ts or int(time.time())
@@ -201,10 +216,16 @@ class GTFSRealtimeClient:
         target_stop = None
 
         for shid in gtfs.route_shapes.get(route_id, []):
-            stop_obj = gtfs.find_stop_on_shape(shid, stop_id)
-            if stop_obj is not None:
+            occurrences = gtfs.find_stop_occurrences_on_shape(shid, stop_id)
+            if occurrences:
                 target_shape = shid
-                target_stop = stop_obj
+                if boarding_stop_sequence is not None:
+                    target_stop = next(
+                        (o for o in occurrences if o.stop_sequence == boarding_stop_sequence),
+                        occurrences[0],
+                    )
+                else:
+                    target_stop = occurrences[0]
                 break
 
         if not target_shape or not target_stop:

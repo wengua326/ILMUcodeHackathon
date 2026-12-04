@@ -99,11 +99,39 @@
   <main class="app-shell">
     <!-- Left / Primary Commute Column -->
     <section class="primary-col" aria-label="Commute decision and bus arrivals">
-      <!-- HERO: Leave-Now Decision Card -->
+      <!-- HERO: Trip Planner + Leave-Now Decision Card -->
       <article id="hero-card" class="hero-card state-neutral" aria-live="polite">
+        <!-- Trip Planner Inputs: Where to go + When to go out -->
+        <div class="planner-panel" aria-label="Trip planner">
+          <div class="planner-row planner-dest-row">
+            <label class="planner-label" for="dest-search">Where are you going?</label>
+            <div class="dest-search-wrap">
+              <input
+                id="dest-search"
+                type="search"
+                placeholder="e.g. MRT Phileo Damansara, Perpustakaan UM, Fakulti Sains Komputer…"
+                autocomplete="off"
+              />
+              <button id="btn-clear-dest" class="dest-clear-btn is-hidden" type="button" title="Clear destination">×</button>
+              <div id="dest-results" class="dest-results is-hidden" role="listbox"></div>
+            </div>
+          </div>
+          <div class="planner-row planner-depart-row">
+            <span class="planner-label">When do you want to go out?</span>
+            <div class="depart-toggle" role="group" aria-label="Departure time">
+              <button id="btn-depart-now" class="depart-btn is-active" type="button">Leave Now</button>
+              <label class="depart-btn depart-at" for="depart-time-input">
+                <input id="depart-chk" type="checkbox" />
+                <span>Depart at</span>
+                <input id="depart-time-input" type="time" value="08:30" aria-label="Departure time (MYT)" />
+              </label>
+            </div>
+          </div>
+        </div>
+
         <div class="hero-top">
           <div class="route-pill-row">
-            <span id="hero-route-code" class="route-pill">T789</span>
+            <span id="hero-route-code" class="route-pill">T815</span>
             <div class="stop-heading">
               <span class="stop-kicker">Boarding Stop</span>
               <span id="hero-stop-name" class="stop-name">Loading stop…</span>
@@ -121,11 +149,14 @@
 
         <div id="hero-context-strip" class="hero-context mono-label is-hidden"></div>
 
+        <!-- Recommended plan + step-by-step itinerary -->
+        <div id="plan-summary" class="plan-summary is-hidden">
+          <div id="plan-itinerary" class="plan-itinerary"></div>
+          <div id="plan-nudge" class="plan-nudge is-hidden"></div>
+        </div>
+
         <!-- Inline action bar inside Hero -->
         <div class="hero-actions">
-          <button id="btn-watch-web" class="primary-action-btn" type="button">
-            🔔 Alert me when to leave
-          </button>
           <button id="btn-gps-locate" class="secondary-action-btn" type="button">
             📍 Use my GPS
           </button>
@@ -168,51 +199,6 @@
           <div class="skeleton-row"></div>
         </div>
       </section>
-
-      <!-- REAL USER CHECK-IN & WAIT-TIME IMPACT -->
-      <section class="panel" aria-labelledby="heading-checkin">
-        <div class="panel-header">
-          <h2 id="heading-checkin" class="panel-title">Commuter Check-In &amp; Impact</h2>
-          <span id="stats-snapshots" class="panel-meta mono-label">0 GPS pings logged</span>
-        </div>
-
-        <p class="panel-desc">
-          Log whether you caught the bus to track actual waiting time saved — works on both Web and Telegram Bot (<code>/watch</code>, <code>/stats</code>).
-        </p>
-
-        <div class="checkin-row">
-          <label class="wait-input-label" for="input-wait-min">
-            Wait at stop (min)
-            <input id="input-wait-min" type="number" min="0" max="60" step="0.5" value="2.5" />
-          </label>
-          <button id="btn-checkin-caught" class="checkin-btn is-caught" type="button">
-            ✓ I caught it
-          </button>
-          <button id="btn-checkin-missed" class="checkin-btn is-missed" type="button">
-            ✕ Missed it
-          </button>
-        </div>
-        <p id="checkin-feedback" class="checkin-feedback" role="status"></p>
-
-        <div class="impact-metrics">
-          <div class="impact-cell">
-            <span class="impact-num" id="stat-trips">0</span>
-            <span class="impact-label">Logged trips</span>
-          </div>
-          <div class="impact-cell">
-            <span class="impact-num" id="stat-avg-wait">—</span>
-            <span class="impact-label">Avg wait</span>
-          </div>
-          <div class="impact-cell">
-            <span class="impact-num" id="stat-saved">0m</span>
-            <span class="impact-label">Est. saved</span>
-          </div>
-          <div class="impact-cell">
-            <span class="impact-num" id="stat-arrivals">0</span>
-            <span class="impact-label">Stop passes logged</span>
-          </div>
-        </div>
-      </section>
     </section>
 
     <!-- Right / Map & Route Picker Column -->
@@ -224,6 +210,7 @@
             <span class="legend-item"><i class="dot dot-bus"></i> Bus</span>
             <span class="legend-item"><i class="dot dot-stop"></i> Boarding Stop</span>
             <span class="legend-item"><i class="dot dot-user"></i> You (drag/click)</span>
+            <span class="legend-item"><i class="dot dot-dest"></i> Destination</span>
           </div>
           <button id="btn-recenter" class="map-mini-btn" type="button">
             Recenter
@@ -249,12 +236,12 @@
 
         <div class="picker-grid">
           <div class="field-group">
-            <label for="route-search">Search Rapid KL Route (140+ routes)</label>
+            <label for="route-search">Search Rapid KL Route (90+ MRT feeder routes)</label>
             <div class="search-row">
               <input
                 id="route-search"
                 type="search"
-                placeholder="Filter e.g. T789, 783, 750, Pasar Seni…"
+                placeholder="Filter e.g. T815, T807, Phileo, Universiti Malaya…"
                 autocomplete="off"
               />
               <label class="checkbox-pill">

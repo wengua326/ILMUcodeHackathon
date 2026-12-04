@@ -1,26 +1,33 @@
 /* ==========================================================================
    JomBas — Frontend Commute Controller & Interactive Leaflet Map
+   Trip Planner: destination search, departure time, loop-aware boarding stop,
+   road-following walking polylines.
    ========================================================================== */
 
 (() => {
   const state = {
-    routeId: "T7890",
-    stopId: "1008483",
-    userLat: 3.1066,
-    userLon: 101.6641,
+    routeId: "30000016",
+    stopId: "12000802",
+    userLat: 3.1282,
+    userLon: 101.6512,
     demoMode: false,
     replayTick: 0,
     replayPlaying: true,
     simulateRain: false,
-    webWatchEnabled: false,
-    lastNotifiedKey: null,
+    // Trip planner state
+    destination: null, // {type: 'stop'|'place', stop_id?, lat?, lon?, name}
+    departMode: "now", // 'now' | 'at'
+    departTime: "08:30",
+    activePresetId: null,
     routes: [],
     presets: [],
     stops: [],
     lastEtaResponse: null,
+    lastPlanResponse: null,
     autoPollTimer: null,
     replayTimer: null,
-    hasAutoSwitchedEmptyOnce: false,
+    destSearchTimer: null,
+    hasFitBoundsForRoute: null,
   };
 
   // DOM helpers
@@ -34,7 +41,8 @@
   let userMarker = null;
   let walkLineLayer = null;
   let busMarkersLayer = null;
-  let hasFitBoundsForRoute = null;
+  let destMarker = null;
+  let walkFromAlightLayer = null;
 
   // ------------------------------------------------------------------------
   // Initialization
@@ -42,7 +50,7 @@
   async function init() {
     initMap();
     bindEvents();
-    await Promise.all([loadPresets(), loadRoutes(), loadStats()]);
+    await Promise.all([loadPresets(), loadRoutes()]);
     await selectRoute(state.routeId, state.stopId);
     startAutoRefresh();
   }
@@ -62,6 +70,7 @@
     routePolylineLayer = L.layerGroup().addTo(map);
     stopDotsLayer = L.layerGroup().addTo(map);
     walkLineLayer = L.layerGroup().addTo(map);
+    walkFromAlightLayer = L.layerGroup().addTo(map);
     busMarkersLayer = L.layerGroup().addTo(map);
 
     map.on("click", (e) => {
@@ -95,7 +104,6 @@
       refreshEta();
     });
 
-    $("btn-watch-web").addEventListener("click", toggleWebWatch);
     $("btn-gps-locate").addEventListener("click", requestUserGPS);
     $("btn-recenter").addEventListener("click", recenterMap);
     $("btn-jump-live").addEventListener("click", jumpToActiveLiveRoute);
@@ -106,7 +114,7 @@
     $("select-route").addEventListener("change", async (e) => {
       const rid = e.target.value;
       if (rid) {
-        hasFitBoundsForRoute = null;
+        state.hasFitBoundsForRoute = null;
         await selectRoute(rid, null);
       }
     });
@@ -115,19 +123,42 @@
       const sid = e.target.value;
       if (sid) {
         state.stopId = sid;
-        // Gently position user ~260m away if user hasn't explicitly placed near this route
-        const stopObj = state.stops.find((s) => s.stop_id === sid);
-        if (stopObj && distanceMeters(state.userLat, state.userLon, stopObj.lat, stopObj.lon) > 2500) {
-          state.userLat = Number((stopObj.lat - 0.0018).toFixed(5));
-          state.userLon = Number((stopObj.lon - 0.0014).toFixed(5));
-        }
         highlightTargetStop();
         refreshEta();
       }
     });
 
-    $("btn-checkin-caught").addEventListener("click", () => submitCheckin("caught"));
-    $("btn-checkin-missed").addEventListener("click", () => submitCheckin("missed"));
+    // --- Trip planner: destination search ---
+    $("dest-search").addEventListener("input", (e) => {
+      const q = e.target.value.trim();
+      if (state.destination && state.destination.sourceInput !== q) {
+        clearDestination(false);
+      }
+      if (state.destSearchTimer) clearTimeout(state.destSearchTimer);
+      if (q.length < 2) {
+        hideDestResults();
+        return;
+      }
+      state.destSearchTimer = setTimeout(() => searchDestinations(q), 300);
+    });
+
+    $("btn-clear-dest").addEventListener("click", () => {
+      $("dest-search").value = "";
+      clearDestination(true);
+      $("dest-search").focus();
+    });
+
+    // --- Trip planner: departure time ---
+    $("btn-depart-now").addEventListener("click", () => setDepartMode("now"));
+    $("depart-chk").addEventListener("change", (e) => {
+      setDepartMode(e.target.checked ? "at" : "now");
+    });
+    $("depart-time-input").addEventListener("change", (e) => {
+      if (e.target.value) {
+        state.departTime = e.target.value;
+        setDepartMode("at");
+      }
+    });
   }
 
   // ------------------------------------------------------------------------
@@ -187,38 +218,207 @@
 
   async function refreshEta() {
     if (!state.routeId || !state.stopId) return;
-    const params = new URLSearchParams({
-      route_id: state.routeId,
-      stop_id: state.stopId,
-      user_lat: String(state.userLat),
-      user_lon: String(state.userLon),
-      demo_mode: String(state.demoMode),
-      replay_tick: String(state.replayTick),
-      simulate_rain: String(state.simulateRain),
-    });
-
     try {
-      const res = await fetch(`/api/eta?${params.toString()}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
+      // Fetch the plan first: it auto-detects the best boarding stop for the
+      // user's location, so /api/eta should use the resolved stop (not a stale one).
+      const planRes = await fetchPlan();
+      if (planRes && planRes.boarding_stop && planRes.boarding_stop.stop_id !== state.stopId) {
+        state.stopId = planRes.boarding_stop.stop_id;
+        $("select-stop").value = planRes.boarding_stop.stop_id;
+      }
+
+      const params = new URLSearchParams({
+        route_id: state.routeId,
+        stop_id: state.stopId,
+        user_lat: String(state.userLat),
+        user_lon: String(state.userLon),
+        demo_mode: String(state.demoMode),
+        replay_tick: String(state.replayTick),
+        simulate_rain: String(state.simulateRain),
+      });
+      const etaRes = await fetch(`/api/eta?${params.toString()}`);
+      if (!etaRes.ok) throw new Error(`HTTP ${etaRes.status}`);
+      const data = await etaRes.json();
       state.lastEtaResponse = data;
       renderEtaResponse(data);
       updateBusMarkers(data);
-      maybeFireWebNotification(data);
+      if (planRes) {
+        state.lastPlanResponse = planRes;
+        renderPlan(planRes);
+      } else {
+        state.lastPlanResponse = null;
+        $("plan-summary").classList.add("is-hidden");
+      }
     } catch (err) {
       console.error("ETA fetch error", err);
       renderErrorState("Temporary timeout contacting ETA engine. Retrying shortly…");
     }
   }
 
-  async function loadStats() {
-    try {
-      const res = await fetch("/api/stats");
-      const stats = await res.json();
-      renderStats(stats);
-    } catch (err) {
-      console.error("Stats fetch error", err);
+  function fetchPlan() {
+    const params = new URLSearchParams({
+      route_id: state.routeId,
+      user_lat: String(state.userLat),
+      user_lon: String(state.userLon),
+      depart_time: state.departMode === "now" ? "now" : state.departTime,
+      demo_mode: String(state.demoMode),
+      replay_tick: String(state.replayTick),
+      simulate_rain: String(state.simulateRain),
+    });
+    if (state.destination) {
+      if (state.destination.type === "stop") {
+        params.set("dest_stop_id", state.destination.stop_id);
+      } else {
+        params.set("dest_lat", String(state.destination.lat));
+        params.set("dest_lon", String(state.destination.lon));
+        if (state.destination.name) params.set("dest_name", state.destination.name);
+      }
     }
+    return fetch(`/api/plan?${params.toString()}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null);
+  }
+
+  // ------------------------------------------------------------------------
+  // Destination search (route stops + Nominatim geocoding)
+  // ------------------------------------------------------------------------
+  async function searchDestinations(q) {
+    const qLower = q.toLowerCase();
+    // 1. Instant local matches from this route's stops
+    const localMatches = state.stops
+      .filter((s) => s.stop_name.toLowerCase().includes(qLower))
+      .slice(0, 4)
+      .map((s) => ({
+        type: "stop",
+        stop_id: s.stop_id,
+        name: s.stop_name,
+        sub: "Route stop",
+        lat: s.lat,
+        lon: s.lon,
+      }));
+
+    // 2. Popular landmark aliases (aligned with T815 stop locations)
+    const landmarks = [
+      { name: "MRT Phileo Damansara", lat: 3.129, lon: 101.6435 },
+      { name: "Fakulti Sains Komputer UM", lat: 3.1282, lon: 101.6512 },
+      { name: "Perpustakaan UM", lat: 3.1273, lon: 101.6536 },
+      { name: "Pusat Sukan UM", lat: 3.1247, lon: 101.6519 },
+      { name: "Kolej Kediaman 1 / 4 / 5 / 10 UM", lat: 3.1252, lon: 101.6566 },
+      { name: "Eastin Hotel", lat: 3.1283, lon: 101.6429 },
+      { name: "MAHSA University", lat: 3.1197, lon: 101.6428 },
+      { name: "UIA PJ (Tiara Damansara)", lat: 3.1268, lon: 101.6378 },
+      { name: "Tiara Damansara", lat: 3.1268, lon: 101.6378 },
+    ];
+    const landmarkMatches = landmarks
+      .filter((l) => l.name.toLowerCase().includes(qLower))
+      .slice(0, 2)
+      .map((l) => ({ type: "place", name: l.name, sub: "Popular landmark", lat: l.lat, lon: l.lon }));
+
+    // 3. Free-text geocode via backend Nominatim proxy (KL/PJ bounded)
+    let geoMatches = [];
+    try {
+      const res = await fetch(`/api/geocode?q=${encodeURIComponent(q)}&limit=5`);
+      if (res.ok) {
+        const data = await res.json();
+        geoMatches = (data.results || []).map((g) => ({
+          type: "place",
+          name: g.name,
+          sub: "KL place (OSM)",
+          lat: g.lat,
+          lon: g.lon,
+        }));
+      }
+    } catch (err) {
+      console.error("Geocode error", err);
+    }
+
+    const seen = new Set();
+    const results = [...localMatches, ...landmarkMatches, ...geoMatches]
+      .filter((r) => (r.type === "stop" ? true : true))
+      .filter((r) => {
+        const key = `${r.name}|${r.lat}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .slice(0, 7);
+
+    renderDestResults(results, q);
+  }
+
+  function renderDestResults(results, q) {
+    const box = $("dest-results");
+    if (!results.length) {
+      hideDestResults();
+      return;
+    }
+    box.innerHTML = "";
+    results.forEach((r) => {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = `dest-result-item is-${r.type}`;
+      item.innerHTML = `
+        <span class="dest-name">${escapeHtml(r.name)}</span>
+        <span class="dest-sub">${escapeHtml(r.sub)}</span>
+      `;
+      item.addEventListener("click", () => chooseDestination(r, q));
+      box.appendChild(item);
+    });
+    box.classList.remove("is-hidden");
+  }
+
+  function hideDestResults() {
+    $("dest-results").classList.add("is-hidden");
+  }
+
+  function chooseDestination(r, sourceQuery) {
+    state.destination = { ...r, sourceInput: sourceQuery };
+    $("dest-search").value = r.name;
+    $("btn-clear-dest").classList.remove("is-hidden");
+    hideDestResults();
+    drawDestinationMarker();
+    refreshEta();
+  }
+
+  function clearDestination(refocus) {
+    state.destination = null;
+    $("btn-clear-dest").classList.add("is-hidden");
+    if (destMarker) {
+      map.removeLayer(destMarker);
+      destMarker = null;
+    }
+    walkFromAlightLayer.clearLayers();
+    $("plan-summary").classList.add("is-hidden");
+    if (refocus) refreshEta();
+  }
+
+  function drawDestinationMarker() {
+    if (!state.destination) return;
+    if (destMarker) map.removeLayer(destMarker);
+    const pos = [state.destination.lat, state.destination.lon];
+    destMarker = L.marker(pos, {
+      icon: L.divIcon({
+        className: "",
+        html: '<div class="dest-pin-badge"></div>',
+        iconSize: [16, 16],
+        iconAnchor: [8, 8],
+      }),
+      zIndexOffset: 700,
+    })
+      .bindTooltip(`Destination: ${state.destination.name}`, { direction: "top" })
+      .addTo(map);
+    map.panTo(pos, { animate: true });
+  }
+
+  // ------------------------------------------------------------------------
+  // Departure time controls
+  // ------------------------------------------------------------------------
+  function setDepartMode(mode) {
+    state.departMode = mode;
+    $("btn-depart-now").classList.toggle("is-active", mode === "now");
+    $("depart-chk").checked = mode === "at";
+    $("depart-time-input").disabled = mode !== "at";
+    refreshEta();
   }
 
   // ------------------------------------------------------------------------
@@ -230,16 +430,18 @@
     state.presets.forEach((p) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = `preset-chip ${state.routeId === p.route_id ? "is-selected" : ""}`;
+      // All T815 presets share a route_id; highlight by preset id, not route match
+      btn.className = `preset-chip ${state.activePresetId === p.id ? "is-selected" : ""}`;
       const liveBadgeClass = p.live_bus_count > 0 ? "preset-live-count has-live" : "preset-live-count";
       btn.innerHTML = `
         <span>${escapeHtml(p.route_short_name)} · ${escapeHtml(p.stop_name.split(" ").slice(0, 3).join(" "))}</span>
         <span class="${liveBadgeClass}">${p.live_bus_count} live</span>
       `;
       btn.addEventListener("click", async () => {
+        state.activePresetId = p.id;
         state.userLat = p.user_lat;
         state.userLon = p.user_lon;
-        hasFitBoundsForRoute = null;
+        state.hasFitBoundsForRoute = null;
         $("select-route").value = p.route_id;
         await selectRoute(p.route_id, p.stop_id);
       });
@@ -290,7 +492,6 @@
 
     let chosen = preferredStopId;
     if (!chosen || !state.stops.some((s) => s.stop_id === chosen)) {
-      // Pick a sensible mid-route stop (~45% along route) so approaching buses are visible
       chosen = state.stops[Math.min(state.stops.length - 1, Math.floor(state.stops.length * 0.45))].stop_id;
     }
     state.stopId = chosen;
@@ -332,8 +533,11 @@
     $("hero-stop-name").textContent = data.stop.stop_name;
     $("hero-feed-status").textContent =
       data.mode === "replay" ? "REPLAY · PEAK HR" : `LIVE · ${data.generated_at_myt}`;
-    $("hero-headline").textContent = dec.headline;
-    $("hero-subtext").textContent = dec.subtext;
+
+    // With a destination set, the plan headline replaces the raw decision headline
+    const hasPlan = state.lastPlanResponse !== null;
+    $("hero-headline").textContent = hasPlan ? state.lastPlanResponse.headline : dec.headline;
+    $("hero-subtext").textContent = hasPlan ? state.lastPlanResponse.reason : dec.subtext;
 
     const primaryBus = (data.upcoming_buses || []).find((b) => !b.is_stale) || data.upcoming_buses[0];
     const ctxEl = $("hero-context-strip");
@@ -390,6 +594,89 @@
 
     // Approaching buses list
     renderBusList(data);
+  }
+
+  function renderPlan(plan) {
+    const summary = $("plan-summary");
+    const itineraryBox = $("plan-itinerary");
+    const nudgeEl = $("plan-nudge");
+    const match = plan.match || {};
+
+    itineraryBox.innerHTML = "";
+    (plan.itinerary || []).forEach((step) => {
+      const row = document.createElement("div");
+      row.className = `plan-step plan-step-${step.step}`;
+      const badge =
+        step.step === "walk"
+          ? "🚶"
+          : step.step === "ride"
+            ? "🚌"
+            : step.step === "walk_final"
+              ? "🚶"
+              : "🏁";
+      const durLabel = step.duration_min !== null && step.duration_min !== undefined ? ` · ${step.duration_min} min` : "";
+      row.innerHTML = `
+        <span class="plan-step-icon" aria-hidden="true">${badge}</span>
+        <span class="plan-step-label">${escapeHtml(step.label)}${durLabel}</span>
+      `;
+      itineraryBox.appendChild(row);
+    });
+
+    // Bus departure match line with honest Live GPS / Replay / Scheduled badge
+    if (match.bus_arrival_myt) {
+      const row = document.createElement("div");
+      row.className = "plan-step plan-step-bus";
+      const matchType = match.match_type || "Live GPS";
+      const badgeCls =
+        matchType === "Live GPS"
+          ? "tag-live"
+          : matchType.includes("Replay")
+            ? "tag-replay"
+            : "tag-scheduled";
+      row.innerHTML = `
+        <span class="plan-step-icon" aria-hidden="true">⏱</span>
+        <span class="plan-step-label">
+          Bus ${escapeHtml(match.license_plate || "scheduled")} at ${escapeHtml(match.bus_arrival_myt)}
+          <span class="tag ${badgeCls}">${escapeHtml(matchType)}</span>
+        </span>
+        <span class="plan-step-wait">wait ~${match.stop_wait_min ?? "?"} min</span>
+      `;
+      itineraryBox.appendChild(row);
+    }
+
+    if (match.nudge) {
+      nudgeEl.textContent = `💡 ${match.nudge}`;
+      nudgeEl.classList.remove("is-hidden");
+    } else {
+      nudgeEl.classList.add("is-hidden");
+    }
+
+    // Single arrival line: only add the frontend row when the backend itinerary
+    // did not already include one (it appends {"step": "arrive"} itself).
+    const backendHasArrive = (plan.itinerary || []).some((s) => s.step === "arrive");
+    if (plan.arrival_myt && !backendHasArrive) {
+      const arriveRow = document.createElement("div");
+      arriveRow.className = "plan-step plan-step-arrive is-strong";
+      arriveRow.innerHTML = `
+        <span class="plan-step-icon" aria-hidden="true">🏁</span>
+        <span class="plan-step-label">Arrive at destination ~${escapeHtml(plan.arrival_myt)} MYT</span>
+      `;
+      itineraryBox.appendChild(arriveRow);
+    }
+
+    summary.classList.remove("is-hidden");
+
+    // Update hero headline/subtext with plan data
+    if (plan.headline) $("hero-headline").textContent = plan.headline;
+    if (plan.reason) $("hero-subtext").textContent = plan.reason;
+
+    // Update boarding stop marker + walk polyline from the plan
+    if (plan.boarding_stop) {
+      state.stopId = plan.boarding_stop.stop_id;
+      $("select-stop").value = plan.boarding_stop.stop_id;
+      highlightTargetStopFromPlan(plan);
+    }
+    drawWalkGeometryFromPlan(plan);
   }
 
   function addAlertBanner(container, cls, text) {
@@ -472,17 +759,6 @@
     $("hero-subtext").textContent = message;
   }
 
-  function renderStats(stats) {
-    $("stat-trips").textContent = String(stats.total_checkins ?? 0);
-    $("stat-avg-wait").textContent =
-      stats.avg_wait_min !== null && stats.avg_wait_min !== undefined
-        ? `${stats.avg_wait_min}m`
-        : "—";
-    $("stat-saved").textContent = `${Math.round(stats.total_saved_min || 0)}m`;
-    $("stat-arrivals").textContent = String(stats.stop_arrivals_logged ?? 0);
-    $("stats-snapshots").textContent = `${stats.snapshots_logged ?? 0} GPS pings logged`;
-  }
-
   // ------------------------------------------------------------------------
   // Map Geometry & Markers
   // ------------------------------------------------------------------------
@@ -521,9 +797,9 @@
       dot.addTo(stopDotsLayer);
     });
 
-    if (bounds.length && hasFitBoundsForRoute !== state.routeId) {
+    if (bounds.length && state.hasFitBoundsForRoute !== state.routeId) {
       map.fitBounds(bounds, { padding: [26, 26], maxZoom: 15 });
-      hasFitBoundsForRoute = state.routeId;
+      state.hasFitBoundsForRoute = state.routeId;
     }
   }
 
@@ -544,10 +820,26 @@
       .bindPopup(`<strong>Boarding Stop</strong><br/>${escapeHtml(stopObj.stop_name)}`)
       .addTo(map);
 
-    drawUserMarkerAndWalkLine(stopObj);
+    drawUserMarkerAndWalkLine();
   }
 
-  function drawUserMarkerAndWalkLine(stopObj) {
+  function highlightTargetStopFromPlan(plan) {
+    const bs = plan.boarding_stop;
+    if (targetStopMarker) map.removeLayer(targetStopMarker);
+    targetStopMarker = L.marker([bs.lat, bs.lon], {
+      icon: L.divIcon({
+        className: "",
+        html: '<div class="target-stop-badge"></div>',
+        iconSize: [16, 16],
+        iconAnchor: [8, 8],
+      }),
+      zIndexOffset: 500,
+    })
+      .bindPopup(`<strong>Boarding Stop</strong><br/>${escapeHtml(bs.stop_name)}`)
+      .addTo(map);
+  }
+
+  function drawUserMarkerAndWalkLine() {
     if (userMarker) map.removeLayer(userMarker);
     userMarker = L.marker([state.userLat, state.userLon], {
       draggable: true,
@@ -566,21 +858,33 @@
       const pos = userMarker.getLatLng();
       setUserLocation(pos.lat, pos.lng, "Dragged pin");
     });
+    // Walk geometry is redrawn by drawWalkGeometryFromPlan() on each plan refresh
+  }
 
+  function drawWalkGeometryFromPlan(plan) {
     walkLineLayer.clearLayers();
-    if (stopObj) {
-      L.polyline(
-        [
-          [state.userLat, state.userLon],
-          [stopObj.lat, stopObj.lon],
-        ],
-        {
-          color: "#ea580c",
-          weight: 3,
-          dashArray: "5 7",
-          opacity: 0.85,
-        }
-      ).addTo(walkLineLayer);
+    walkFromAlightLayer.clearLayers();
+
+    const walk = plan.walk_to_board;
+    if (walk && walk.walk_geometry && walk.walk_geometry.length >= 2) {
+      // Road-following dashed orange polyline (real OSRM foot geometry)
+      L.polyline(walk.walk_geometry, {
+        color: "#ea580c",
+        weight: 3.5,
+        dashArray: "5 7",
+        opacity: 0.9,
+      }).addTo(walkLineLayer);
+    }
+
+    const walkAlight = plan.walk_from_alight;
+    if (walkAlight && walkAlight.walk_geometry && walkAlight.walk_geometry.length >= 2) {
+      // Road-following dashed emerald polyline from alighting stop to destination
+      L.polyline(walkAlight.walk_geometry, {
+        color: "#059669",
+        weight: 3.5,
+        dashArray: "5 7",
+        opacity: 0.9,
+      }).addTo(walkFromAlightLayer);
     }
   }
 
@@ -611,19 +915,18 @@
 
   function recenterMap() {
     const stopObj = state.stops.find((s) => s.stop_id === state.stopId);
-    if (stopObj) {
-      map.fitBounds(
-        [
-          [state.userLat, state.userLon],
-          [stopObj.lat, stopObj.lon],
-        ],
-        { padding: [60, 60], maxZoom: 15 }
-      );
+    const points = [[state.userLat, state.userLon]];
+    if (stopObj) points.push([stopObj.lat, stopObj.lon]);
+    if (state.destination) points.push([state.destination.lat, state.destination.lon]);
+    if (points.length === 1) {
+      map.setView(points[0], 14);
+      return;
     }
+    map.fitBounds(points, { padding: [60, 60], maxZoom: 15 });
   }
 
   // ------------------------------------------------------------------------
-  // Interactive Actions (Mode, GPS, Active Route Jump, Alerts, Check-ins)
+  // Interactive Actions (Mode, GPS, Active Route Jump)
   // ------------------------------------------------------------------------
   function setMode(isReplay) {
     state.demoMode = isReplay;
@@ -661,8 +964,7 @@
     state.userLat = Number(lat.toFixed(5));
     state.userLon = Number(lon.toFixed(5));
     $("user-coord-hint").textContent = `Starting point (${sourceLabel}): ${state.userLat}, ${state.userLon}`;
-    const stopObj = state.stops.find((s) => s.stop_id === state.stopId);
-    drawUserMarkerAndWalkLine(stopObj);
+    drawUserMarkerAndWalkLine();
     refreshEta();
   }
 
@@ -693,75 +995,9 @@
       || state.routes.find((r) => r.live_bus_count > 0);
     if (!active) return;
     if (state.demoMode) setMode(false);
-    hasFitBoundsForRoute = null;
+    state.hasFitBoundsForRoute = null;
     $("select-route").value = active.route_id;
     await selectRoute(active.route_id, null);
-  }
-
-  async function toggleWebWatch() {
-    state.webWatchEnabled = !state.webWatchEnabled;
-    const btn = $("btn-watch-web");
-    btn.classList.toggle("is-watching", state.webWatchEnabled);
-
-    if (state.webWatchEnabled) {
-      btn.textContent = "🔔 Watching (Leave-Now Alerts ON)";
-      if ("Notification" in window && Notification.permission === "default") {
-        try {
-          await Notification.requestPermission();
-        } catch (_) {}
-      }
-      if (state.lastEtaResponse) maybeFireWebNotification(state.lastEtaResponse);
-    } else {
-      btn.textContent = "🔔 Alert me when to leave";
-      state.lastNotifiedKey = null;
-    }
-  }
-
-  function maybeFireWebNotification(data) {
-    if (!state.webWatchEnabled) return;
-    const st = data.decision?.state;
-    if (st !== "get_ready" && st !== "leave_now") return;
-    const bus = (data.upcoming_buses || []).find((b) => !b.is_stale);
-    if (!bus) return;
-    const key = `${bus.trip_id}:${st}`;
-    if (state.lastNotifiedKey === key) return;
-    state.lastNotifiedKey = key;
-
-    if ("Notification" in window && Notification.permission === "granted") {
-      new Notification(`JomBas · Route ${data.route.route_short_name}`, {
-        body: `${data.decision.headline} (${bus.context_line})`,
-      });
-    }
-  }
-
-  async function submitCheckin(outcome) {
-    const waitVal = Number($("input-wait-min").value);
-    const primaryBus = state.lastEtaResponse?.upcoming_buses?.[0];
-    const preset = state.presets.find((p) => p.route_id === state.routeId);
-
-    try {
-      const res = await fetch("/api/checkins", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          user_id: "web-commuter",
-          route_id: state.routeId,
-          stop_id: state.stopId,
-          trip_id: primaryBus ? primaryBus.trip_id : null,
-          outcome,
-          wait_min: outcome === "caught" && !Number.isNaN(waitVal) ? waitVal : null,
-          typical_headway_min: preset ? preset.typical_headway_min : 20,
-        }),
-      });
-      const data = await res.json();
-      if (data.stats) renderStats(data.stats);
-      $("checkin-feedback").textContent =
-        outcome === "caught"
-          ? `✓ Logged! Saved ~${data.checkin?.estimated_saved_min ?? 0} min vs typical KL wait.`
-          : "Logged as missed — thank you for calibrating commute reliability.";
-    } catch (err) {
-      $("checkin-feedback").textContent = "Could not save check-in right now.";
-    }
   }
 
   function startAutoRefresh() {
@@ -769,10 +1005,14 @@
     state.autoPollTimer = setInterval(() => {
       if (!state.demoMode) {
         refreshEta();
-        loadStats();
       }
     }, 15000);
   }
+
+  // Click-away closes destination results
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".dest-search-wrap")) hideDestResults();
+  });
 
   // ------------------------------------------------------------------------
   // Utilities
