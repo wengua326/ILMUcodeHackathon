@@ -27,7 +27,7 @@ from .config import (
     STALE_GPS_THRESHOLD_SEC,
 )
 from .eta_engine import compute_effective_speed, is_kl_peak_hour
-from .gtfs_realtime import GTFSRealtimeClient
+from .gtfs_realtime import GTFSRealtimeClient, is_ended_trip_ghost
 from .gtfs_static import GTFSStaticStore
 from .trip_planner import TripPlanner, _fmt_hm
 from .walking import WalkingService, haversine_m
@@ -239,7 +239,14 @@ class AlternativesEngine:
             )
             source_label = "Recorded Replay"
         else:
-            vehicles = [v for v in self.rt.latest_vehicles if v.route_id == route_id]
+            vehicles = [
+                v
+                for v in self.rt.latest_vehicles
+                if v.route_id == route_id
+                and not is_ended_trip_ghost(
+                    self.gtfs, v, self.rt.get_rolling_speed_kmh(v.vehicle_id), now_ts
+                )
+            ]
             replay_speeds = {}
             source_label = "Live GPS"
 

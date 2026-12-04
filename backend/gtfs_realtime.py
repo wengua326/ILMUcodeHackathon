@@ -7,12 +7,13 @@ import math
 import time
 from collections import deque
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 import requests
 from google.transit import gtfs_realtime_pb2
 
-from .config import GTFS_REALTIME_URL
+from .config import GTFS_REALTIME_URL, MYT
 from .gtfs_static import GTFSStaticStore, ShapePoint
 from .walking import haversine_m
 
@@ -79,6 +80,39 @@ def _interpolate_along_shape(
             return lat, lon, round(bearing, 1)
 
     return pts[-1].lat, pts[-1].lon, 0.0
+
+
+def is_ended_trip_ghost(
+    gtfs: GTFSStaticStore,
+    vehicle: LiveVehicle,
+    rolling_speed_kmh: float | None,
+    now_ts: int,
+) -> bool:
+    """Detect Prasarana 'ghost buses': finished trips still broadcast by GTFS-RT.
+
+    Real T815 buses legitimately run until ~00:05 MYT (last trip 23:30 + loop);
+    the filter only excludes a bus when its trip's SCHEDULED end passed by more
+    than 30 minutes AND the bus is effectively stationary (depot / parked).
+    """
+    if vehicle.is_replay:
+        return False
+    if not vehicle.trip_id:
+        return False
+    end_sec = gtfs.get_trip_end_sec(vehicle.trip_id)
+    if end_sec is None:
+        return False
+    dt = datetime.fromtimestamp(now_ts, tz=MYT)
+    now_sec = dt.hour * 3600 + dt.minute * 60 + dt.second
+    # Post-midnight (00:00-02:59) reads as 24:00-26:59 when the trip ends late
+    # (>= 20:00), so a 23:30 trip finishing 00:05 compares 24:05 vs 25:xx fairly.
+    if now_sec < 3 * 3600 and end_sec >= 20 * 3600:
+        now_sec += 24 * 3600
+    if now_sec <= end_sec + 1800:
+        return False
+    stationary = vehicle.speed_raw <= 1.0 and (
+        rolling_speed_kmh is None or rolling_speed_kmh < 2.0
+    )
+    return stationary
 
 
 class GTFSRealtimeClient:

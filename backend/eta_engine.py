@@ -16,7 +16,7 @@ from .config import (
     STALE_GPS_THRESHOLD_SEC,
 )
 from .db import Database
-from .gtfs_realtime import GTFSRealtimeClient, LiveVehicle
+from .gtfs_realtime import GTFSRealtimeClient, LiveVehicle, is_ended_trip_ghost
 from .gtfs_static import GTFSStaticStore
 from .walking import WalkingService
 from .weather import WeatherService
@@ -168,6 +168,15 @@ class ETAEngine:
             mode = "replay"
         else:
             vehicles = [v for v in self.rt.latest_vehicles if v.route_id == route_id]
+            # Drop Prasarana ghost buses (finished trips still broadcast while
+            # parked in the depot) so they never reach upcoming_buses or the map.
+            vehicles = [
+                v
+                for v in vehicles
+                if not is_ended_trip_ghost(
+                    self.gtfs, v, self.rt.get_rolling_speed_kmh(v.vehicle_id), ts
+                )
+            ]
 
         # In replay mode, simulate peak-hour KL traffic baseline (15 km/h)
         peak_now = True if mode == "replay" else is_kl_peak_hour(ts)
