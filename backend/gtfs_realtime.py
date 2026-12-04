@@ -82,7 +82,13 @@ def _interpolate_along_shape(
 
 
 class GTFSRealtimeClient:
-    """Polls Rapid KL GTFS-RT, tracks rolling 5-ping speed windows, and provides Replay Mode."""
+    """Polls Rapid KL GTFS-RT, tracks rolling 5-ping speed windows, and provides Replay Mode.
+
+    The realtime feed reports `vehicle.trip.route_id` as the route CODE (e.g. "T815"),
+    not the static route_id (e.g. "30000016"). The client accepts an optional
+    `gtfs` store at fetch time to normalize incoming route_ids so live vehicles
+    match GTFS Static routes cleanly.
+    """
 
     def __init__(self, max_pings: int = 5) -> None:
         self.max_pings = max_pings
@@ -92,7 +98,7 @@ class GTFSRealtimeClient:
         # vehicle_id -> deque of recent distinct-timestamp VehiclePing
         self._ping_history: dict[str, deque[VehiclePing]] = {}
 
-    def fetch_live(self) -> list[LiveVehicle]:
+    def fetch_live(self, gtfs: GTFSStaticStore | None = None) -> list[LiveVehicle]:
         """Fetch live vehicle positions from api.data.gov.my protobuf feed."""
         now = int(time.time())
         try:
@@ -113,11 +119,17 @@ class GTFSRealtimeClient:
                 vid = v.vehicle.id or v.vehicle.license_plate or entity.id
                 plate = v.vehicle.license_plate or vid
                 ts = int(v.timestamp) if v.timestamp else now
+                raw_route_id = str(v.trip.route_id or "")
+                route_id = (
+                    gtfs.normalize_route_id(str(v.trip.trip_id or ""), raw_route_id)
+                    if gtfs is not None
+                    else raw_route_id
+                )
                 vehicle = LiveVehicle(
                     vehicle_id=str(vid),
                     license_plate=str(plate),
                     trip_id=str(v.trip.trip_id or ""),
-                    route_id=str(v.trip.route_id or ""),
+                    route_id=route_id,
                     lat=float(pos.latitude),
                     lon=float(pos.longitude),
                     bearing=float(pos.bearing or 0.0),

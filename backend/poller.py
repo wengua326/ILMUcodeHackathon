@@ -60,7 +60,7 @@ class BackgroundPoller:
 
     async def poll_once(self) -> int:
         t0 = time.monotonic()
-        vehicles = await asyncio.to_thread(self.rt.fetch_live)
+        vehicles = await asyncio.to_thread(self.rt.fetch_live, self.gtfs)
         now = int(time.time())
 
         if vehicles:

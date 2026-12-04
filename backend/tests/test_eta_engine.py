@@ -170,25 +170,38 @@ def test_alert_deduplication(tmp_path: Path):
     assert db.has_sent_alert("u1", "trip_1", "get_ready") is False
 
 
-def test_real_rapid_kl_gtfs_static_and_rt_smoke(tmp_path: Path):
-    """Verify real Rapid KL GTFS Static + Realtime APIs load and evaluate cleanly."""
+def test_real_mrtfeeder_gtfs_static_and_rt_smoke(tmp_path: Path):
+    """Verify real rapid-bus-mrtfeeder GTFS Static + Realtime APIs load and evaluate cleanly."""
     store = GTFSStaticStore()
     store.ensure_loaded()
-    assert len(store.routes) > 100
-    assert "T7890" in store.routes
+    assert len(store.routes) > 50
+    # T815 schema normalization (AGENTS1.md Section 2)
+    t815 = store.routes.get("30000016")
+    assert t815 is not None
+    assert t815["route_short_name"] == "T815"
+    assert "PHILEO" in t815["route_long_name"].upper()
+    # RT route_code "T815" maps to static route_id "30000016"
+    assert store.route_code_to_id.get("T815") == "30000016"
+    assert store.normalize_route_id("261030010071S12", "T815") == "30000016"
+    # calendar.txt resolves active service ids (not literal weekday/weekend)
+    active = store.get_active_service_ids()
+    assert active and all(sid.isdigit() for sid in active)
 
     rt = GTFSRealtimeClient()
-    vehicles = rt.fetch_live()
+    vehicles = rt.fetch_live(gtfs=store)
     assert isinstance(vehicles, list)
+    # Any T815 RT bus must carry the normalized static route_id
+    t815_live = [v for v in vehicles if v.license_plate or v.route_id == "30000016"]
+    assert all(v.route_id != "T815" for v in vehicles)
 
     db = Database(tmp_path / "smoke.db")
     engine = ETAEngine(store, rt, DummyWeather(), DummyWalking(), db)
     # Replay mode must ALWAYS yield upcoming buses even during off-hours
     replay_res = engine.evaluate(
-        route_id="T7890",
-        stop_id="1008483",
-        user_lat=3.1066,
-        user_lon=101.6641,
+        route_id="30000016",
+        stop_id="12000802",
+        user_lat=3.1282,
+        user_lon=101.6512,
         demo_mode=True,
         replay_tick=8,
     )

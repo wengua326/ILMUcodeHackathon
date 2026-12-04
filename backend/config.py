@@ -13,7 +13,7 @@ load_dotenv(REPO_ROOT / ".env")
 
 MYT = timezone(timedelta(hours=8), name="MYT")
 
-GTFS_CATEGORY = os.getenv("GTFS_CATEGORY", "rapid-bus-kl")
+GTFS_CATEGORY = os.getenv("GTFS_CATEGORY", "rapid-bus-mrtfeeder")
 GTFS_STATIC_URL = (
     f"https://api.data.gov.my/gtfs-static/prasarana?category={GTFS_CATEGORY}"
 )
@@ -39,6 +39,12 @@ DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 POLL_INTERVAL_SECONDS = int(os.getenv("POLL_INTERVAL_SECONDS", "30"))
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+ENABLE_TELEGRAM_BOT = os.getenv("ENABLE_TELEGRAM_BOT", "false").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
 
 # ETA & Decision Engine tuning constants (aligned with AGENTS.md Section 4)
 STALE_GPS_THRESHOLD_SEC = 180  # 3 minutes
@@ -50,42 +56,42 @@ MIN_HISTORY_SAMPLES = 3
 WEATHER_CACHE_TTL_SEC = 600  # 10 minutes
 GTFS_STATIC_MAX_AGE_SEC = 86400  # 24 hours
 
-# Curated real KL commute presets (zero-barrier instant demo & quick setup)
+# Curated real T815 (rapid-bus-mrtfeeder) commute presets (zero-barrier instant demo)
 COMMUTE_PRESETS = [
     {
-        "id": "pantai-um-t789",
-        "label": "Pantai Hillpark → UM / LRT Universiti (T789)",
-        "route_id": "T7890",
-        "route_short_name": "T789",
-        "stop_id": "1008483",
-        "stop_name": "CENTRIO PANTAI HILLPARK",
-        "landmark_name": "Pantai Hillpark Phase 2 Entrance",
-        "user_lat": 3.1066,
-        "user_lon": 101.6641,
-        "typical_headway_min": 22,
+        "id": "um-kk10-phileo-t815",
+        "label": "UM Campus (KK10 / FCSIT) → MRT Phileo Damansara (T815)",
+        "route_id": "30000016",
+        "route_short_name": "T815",
+        "stop_id": "12000802",
+        "stop_name": "FAKULTI SAINS KOMPUTER",
+        "landmark_name": "UM KK10 / FCSIT area",
+        "user_lat": 3.1282,
+        "user_lon": 101.6512,
+        "typical_headway_min": 20,
     },
     {
-        "id": "sunway-kj-783",
-        "label": "Sunway Pyramid → LRT Kelana Jaya (783)",
-        "route_id": "U7830",
-        "route_short_name": "783",
-        "stop_id": "1003709",
-        "stop_name": "PJ615 SUNWAY PYRAMID",
-        "landmark_name": "Sunway Geo / Main Boulevard",
-        "user_lat": 3.0718,
-        "user_lon": 101.6071,
-        "typical_headway_min": 25,
+        "id": "phileo-fcsit-t815",
+        "label": "MRT Phileo Damansara → Fakulti Sains Komputer UM (T815)",
+        "route_id": "30000016",
+        "route_short_name": "T815",
+        "stop_id": "12000750",
+        "stop_name": "MRT PHILEO DAMANSARA PINTU A",
+        "landmark_name": "MRT Phileo Damansara Station",
+        "user_lat": 3.1290,
+        "user_lon": 101.6435,
+        "typical_headway_min": 20,
     },
     {
-        "id": "bangsar-pasar-seni-750",
-        "label": "LRT Abdullah Hukum → Pasar Seni (750)",
-        "route_id": "U7508",
-        "route_short_name": "750",
-        "stop_id": "1004110",
-        "stop_name": "KL1098 LRT ABDULLAH HUKUM",
-        "landmark_name": "KL Eco City Walkway",
-        "user_lat": 3.1165,
-        "user_lon": 101.6742,
+        "id": "tiara-perpus-t815",
+        "label": "Tiara Damansara → Perpustakaan UM (T815)",
+        "route_id": "30000016",
+        "route_short_name": "T815",
+        "stop_id": "12000797",
+        "stop_name": "PERPUSTAKAAN UM",
+        "landmark_name": "Tiara Damansara",
+        "user_lat": 3.1268,
+        "user_lon": 101.6378,
         "typical_headway_min": 20,
     },
 ]

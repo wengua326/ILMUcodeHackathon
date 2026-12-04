@@ -44,6 +44,14 @@ class OrderedStop:
     dist_along_shape_m: float
 
 
+def _hms_to_sec(hms: str) -> int:
+    try:
+        h, m, s = hms.split(":")
+        return int(h) * 3600 + int(m) * 60 + int(s)
+    except Exception:
+        return -1
+
+
 def _project_point_to_segment(
     px: float, py: float, ax: float, ay: float, bx: float, by: float
 ) -> tuple[float, float]:
@@ -77,6 +85,14 @@ class GTFSStaticStore:
         self.route_shapes: dict[str, list[str]] = defaultdict(list)
         # (route_id, stop_id, service_id) -> list of "HH:MM:SS" strings
         self.scheduled_times: dict[tuple[str, str, str], list[str]] = defaultdict(list)
+        # (route_id, stop_sequence, stop_id, service_id) -> list of "HH:MM:SS"
+        self.scheduled_times_by_seq: dict[tuple[str, int, str, str], list[str]] = defaultdict(list)
+        # trip_id -> ordered [(stop_sequence, stop_id, arrival, departure)]
+        self.trip_stop_times: dict[str, list[tuple[int, str, str, str]]] = {}
+        # calendar.txt rows: service_id -> day-of-week flags + date range
+        self.calendar: dict[str, dict[str, Any]] = {}
+        # route_code (e.g. "T815") -> static route_id (e.g. "30000016")
+        self.route_code_to_id: dict[str, str] = {}
         self.loaded_at: float = 0.0
 
     def ensure_loaded(self, force_refresh: bool = False) -> None:
@@ -113,6 +129,8 @@ class GTFSStaticStore:
         trips: dict[str, dict[str, Any]] = {}
         route_shapes: dict[str, list[str]] = defaultdict(list)
         representative_trip_for_shape: dict[str, str] = {}
+        headsigns: dict[str, str] = {}  # route_id -> first trip_headsign seen
+        calendar: dict[str, dict[str, Any]] = {}
 
         with zipfile.ZipFile(zip_path, "r") as zf:
             with zf.open("routes.txt") as f:
@@ -141,6 +159,30 @@ class GTFSStaticStore:
                         "lon": lon,
                     }
 
+            # calendar.txt: service_id -> weekday flags (supports both numeric
+            # rapid-bus-mrtfeeder ids and rapid-bus-kl's absence of calendar.txt)
+            if "calendar.txt" in zf.namelist():
+                with zf.open("calendar.txt") as f:
+                    day_fields = [
+                        "monday",
+                        "tuesday",
+                        "wednesday",
+                        "thursday",
+                        "friday",
+                        "saturday",
+                        "sunday",
+                    ]
+                    for row in csv.DictReader(io.TextIOWrapper(f, encoding="utf-8-sig")):
+                        sid = row["service_id"].strip()
+                        calendar[sid] = {
+                            "days": {
+                                i: row.get(day_fields[i], "0").strip() == "1"
+                                for i in range(7)
+                            },
+                            "start_date": row.get("start_date", "").strip(),
+                            "end_date": row.get("end_date", "").strip(),
+                        }
+
             with zf.open("trips.txt") as f:
                 for row in csv.DictReader(io.TextIOWrapper(f, encoding="utf-8-sig")):
                     tid = row["trip_id"].strip()
@@ -148,17 +190,21 @@ class GTFSStaticStore:
                     shid = row.get("shape_id", "").strip()
                     sid = row.get("service_id", "weekday").strip()
                     direction = row.get("direction_id", "0").strip()
+                    headsign = row.get("trip_headsign", "").strip()
                     trips[tid] = {
                         "trip_id": tid,
                         "route_id": rid,
                         "shape_id": shid,
                         "service_id": sid,
                         "direction_id": direction,
+                        "trip_headsign": headsign,
                     }
                     if shid and shid not in route_shapes[rid]:
                         route_shapes[rid].append(shid)
                     if shid and shid not in representative_trip_for_shape:
                         representative_trip_for_shape[shid] = tid
+                    if headsign and rid not in headsigns:
+                        headsigns[rid] = headsign
 
             # Parse shapes.txt -> ordered ShapePoint with cumulative meters
             raw_shapes: dict[str, list[tuple[int, float, float]]] = defaultdict(list)
@@ -186,10 +232,12 @@ class GTFSStaticStore:
                     prev_lat, prev_lon = lat, lon
                 shapes[shid] = ordered
 
-            # Parse stop_times.txt for representative trip stop sequences + scheduled times (last bus)
+            # Parse stop_times.txt: full per-trip sequences (loop-aware) + scheduled times
             rep_trips = set(representative_trip_for_shape.values())
             rep_stop_rows: dict[str, list[tuple[int, str]]] = defaultdict(list)
+            trip_stop_times: dict[str, list[tuple[int, str, str, str]]] = defaultdict(list)
             scheduled_times: dict[tuple[str, str, str], list[str]] = defaultdict(list)
+            scheduled_times_by_seq: dict[tuple[str, int, str, str], list[str]] = defaultdict(list)
 
             with zf.open("stop_times.txt") as f:
                 for row in csv.DictReader(io.TextIOWrapper(f, encoding="utf-8-sig")):
@@ -198,15 +246,39 @@ class GTFSStaticStore:
                     trip = trips.get(tid)
                     if trip is None:
                         continue
+                    try:
+                        seq = int(row["stop_sequence"])
+                    except (ValueError, TypeError):
+                        continue
+                    dep = row.get("departure_time", "").strip() or row.get(
+                        "arrival_time", ""
+                    ).strip()
                     arr = row.get("arrival_time", "").strip()
-                    if arr:
-                        scheduled_times[(trip["route_id"], sid, trip["service_id"])].append(arr)
+                    trip_stop_times[tid].append((seq, sid, arr, dep))
+                    if dep:
+                        scheduled_times[(trip["route_id"], sid, trip["service_id"])].append(dep)
+                        scheduled_times_by_seq[
+                            (trip["route_id"], seq, sid, trip["service_id"])
+                        ].append(dep)
                     if tid in rep_trips:
-                        try:
-                            seq = int(row["stop_sequence"])
-                        except (ValueError, TypeError):
-                            continue
                         rep_stop_rows[tid].append((seq, sid))
+
+        # Normalize MRT-feeder schema: route_short_name is empty and route_long_name
+        # holds the route code (e.g. "T815"); derive human names from trip_headsign.
+        route_code_to_id: dict[str, str] = {}
+        for rid, r in routes.items():
+            long_name = r["route_long_name"]
+            if long_name and long_name not in route_code_to_id:
+                route_code_to_id[long_name] = rid
+            headsign = headsigns.get(rid, "")
+            if not r["route_short_name"] or r["route_short_name"] == rid:
+                if long_name and not long_name.isdigit():
+                    r["route_short_name"] = long_name  # e.g. "T815"
+                elif headsign:
+                    r["route_short_name"] = rid
+            if long_name and long_name == r["route_short_name"]:
+                # Replace empty/code-only long_name with the human headsign
+                r["route_long_name"] = headsign or long_name
 
         self.routes = routes
         self.stops = stops
@@ -214,6 +286,12 @@ class GTFSStaticStore:
         self.shapes = shapes
         self.route_shapes = route_shapes
         self.scheduled_times = scheduled_times
+        self.scheduled_times_by_seq = scheduled_times_by_seq
+        self.trip_stop_times = {
+            tid: sorted(rows, key=lambda x: x[0]) for tid, rows in trip_stop_times.items()
+        }
+        self.calendar = calendar
+        self.route_code_to_id = route_code_to_id
 
         # Build monotonically increasing stop projections along each shape
         shape_stops: dict[str, list[OrderedStop]] = {}
@@ -252,6 +330,104 @@ class GTFSStaticStore:
             len(self.trips),
             len(self.shapes),
         )
+
+    # ------------------------------------------------------------------
+    # Calendar, route-code normalization, loop-aware queries
+    # ------------------------------------------------------------------
+    def get_active_service_ids(self, now_ts: int | None = None) -> list[str]:
+        """Resolve active service_ids for today's day-of-week (MYT) from calendar.txt.
+
+        Works for both numeric mrtfeeder service ids and rapid-bus-kl's
+        literal "weekday"/"weekend" convention (no calendar.txt -> both).
+        """
+        if not self.calendar:
+            return ["weekday", "weekend"]
+        dt = datetime.fromtimestamp(now_ts or int(time.time()), tz=MYT)
+        today_yyyymmdd = dt.strftime("%Y%m%d")
+        active: list[str] = []
+        for sid, info in self.calendar.items():
+            start = info["start_date"]
+            end = info["end_date"]
+            if start and today_yyyymmdd < start:
+                continue
+            if end and today_yyyymmdd > end:
+                continue
+            if info["days"].get(dt.weekday(), False):
+                active.append(sid)
+        if not active:
+            # Fallback: any service running today regardless of date range
+            active = [
+                sid
+                for sid, info in self.calendar.items()
+                if info["days"].get(dt.weekday(), False)
+            ]
+        return active
+
+    def normalize_route_id(self, trip_id: str, rt_route_id: str) -> str:
+        """Map a GTFS-RT route_id (often the route code, e.g. 'T815') to the static route_id.
+
+        Order: trips.txt lookup via trip_id, then route_code_to_id, then pass-through.
+        """
+        if trip_id and trip_id in self.trips:
+            return self.trips[trip_id]["route_id"]
+        if rt_route_id in self.routes:
+            return rt_route_id
+        mapped = self.route_code_to_id.get(rt_route_id)
+        if mapped:
+            return mapped
+        return rt_route_id
+
+    def find_stop_occurrences_on_shape(
+        self, shape_id: str, stop_id: str
+    ) -> list[OrderedStop]:
+        """Return ALL occurrences of stop_id on a (possibly loop) shape, in sequence order."""
+        return [s for s in self.shape_stops.get(shape_id, []) if s.stop_id == stop_id]
+
+    def get_scheduled_departures_by_seq(
+        self,
+        route_id: str,
+        stop_sequence: int,
+        stop_id: str,
+        service_ids: list[str],
+        earliest_sec_of_day: int,
+        max_results: int = 5,
+    ) -> list[int]:
+        """Scheduled departure seconds-of-day at an exact (seq, stop) for given services.
+
+        Only returns times >= earliest_sec_of_day, sorted ascending.
+        """
+        out: list[int] = []
+        for sid in service_ids:
+            for hms in self.scheduled_times_by_seq.get((route_id, stop_sequence, stop_id, sid), []):
+                sec = _hms_to_sec(hms)
+                if sec >= 0 and sec >= earliest_sec_of_day:
+                    out.append(sec)
+        out.sort()
+        return out[:max_results]
+
+    def get_representative_ride_sec(
+        self, route_id: str, board_seq: int, board_stop_id: str, alight_seq: int, alight_stop_id: str
+    ) -> float | None:
+        """Representative scheduled ride duration (sec) between two stop occurrences.
+
+        Scans the route's trips for a stop_times sequence containing board before alight.
+        """
+        for tid, trip in self.trips.items():
+            if trip["route_id"] != route_id or not trip.get("shape_id"):
+                continue
+            rows = self.trip_stop_times.get(tid)
+            if not rows:
+                continue
+            board_sec = alight_sec = None
+            for seq, sid, _arr, dep in rows:
+                if seq == board_seq and sid == board_stop_id:
+                    board_sec = _hms_to_sec(dep or _arr)
+                elif seq == alight_seq and sid == alight_stop_id:
+                    alight_sec = _hms_to_sec(dep or _arr)
+                    break
+            if board_sec is not None and alight_sec is not None and alight_sec > board_sec:
+                return float(alight_sec - board_sec)
+        return None
 
     # ------------------------------------------------------------------
     # Geometric projection & route/stop queries
@@ -401,23 +577,21 @@ class GTFSStaticStore:
         """Check GTFS Static stop_times.txt for the final scheduled bus of the night."""
         ts = now_ts or int(time.time())
         dt = datetime.fromtimestamp(ts, tz=MYT)
-        service_id = "weekend" if dt.weekday() >= 5 else "weekday"
 
-        times = self.scheduled_times.get((route_id, stop_id, service_id))
-        if not times:
-            alt = "weekday" if service_id == "weekend" else "weekend"
-            times = self.scheduled_times.get((route_id, stop_id, alt))
+        times: list[str] = []
+        if self.calendar:
+            for sid in self.get_active_service_ids(ts):
+                times.extend(self.scheduled_times.get((route_id, stop_id, sid), []))
+        else:
+            service_id = "weekend" if dt.weekday() >= 5 else "weekday"
+            times = list(self.scheduled_times.get((route_id, stop_id, service_id)) or [])
+            if not times:
+                alt = "weekday" if service_id == "weekend" else "weekend"
+                times = list(self.scheduled_times.get((route_id, stop_id, alt)) or [])
         if not times:
             return None
 
-        def _to_sec(hms: str) -> int:
-            try:
-                h, m, s = hms.split(":")
-                return int(h) * 3600 + int(m) * 60 + int(s)
-            except Exception:
-                return -1
-
-        valid = [(t, _to_sec(t)) for t in times if _to_sec(t) >= 0]
+        valid = [(t, _hms_to_sec(t)) for t in times if _hms_to_sec(t) >= 0]
         if not valid:
             return None
 
