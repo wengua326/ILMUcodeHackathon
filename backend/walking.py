@@ -29,8 +29,14 @@ def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2.0 * EARTH_RADIUS_M * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
 
 
+def _fallback_geometry(
+    user_lat: float, user_lon: float, stop_lat: float, stop_lon: float
+) -> list[list[float]]:
+    return [[round(user_lat, 6), round(user_lon, 6)], [round(stop_lat, 6), round(stop_lon, 6)]]
+
+
 class WalkingService:
-    """Computes walking distance & duration from user location to target bus stop."""
+    """Computes walking distance, duration, and road geometry from user location to a bus stop."""
 
     def __init__(self) -> None:
         self._cache: dict[tuple[float, float, float, float], tuple[float, dict[str, Any]]] = {}
@@ -48,6 +54,7 @@ class WalkingService:
                 "distance_m": round(straight_m),
                 "base_walk_sec": 15,
                 "source": "at-stop",
+                "walk_geometry": _fallback_geometry(user_lat, user_lon, stop_lat, stop_lon),
             }
 
         key = (
@@ -63,7 +70,11 @@ class WalkingService:
 
         try:
             url = f"{OSRM_FOOT_URL}/{user_lon},{user_lat};{stop_lon},{stop_lat}"
-            resp = httpx.get(url, params={"overview": "false"}, timeout=4.5)
+            resp = httpx.get(
+                url,
+                params={"overview": "simplified", "geometries": "geojson"},
+                timeout=4.5,
+            )
             resp.raise_for_status()
             data = resp.json()
             routes = data.get("routes") or []
@@ -74,10 +85,24 @@ class WalkingService:
                 dur_sec = max(float(routes[0]["duration"]), dist_m / FALLBACK_WALK_SPEED_MPS)
                 # Guard against bizarre OSRM highway detours (> 3x straight line for short walks)
                 if dist_m <= max(straight_m * 2.8, 350.0):
+                    # GeoJSON coordinates are [lon, lat] -> convert to Leaflet [lat, lon]
+                    coords = (
+                        routes[0]
+                        .get("geometry", {})
+                        .get("coordinates", [])
+                    )
+                    geometry = [
+                        [round(c[1], 6), round(c[0], 6)] for c in coords if len(c) >= 2
+                    ]
+                    if len(geometry) < 2:
+                        geometry = _fallback_geometry(
+                            user_lat, user_lon, stop_lat, stop_lon
+                        )
                     result = {
                         "distance_m": round(dist_m),
                         "base_walk_sec": round(dur_sec),
                         "source": "osrm-foot",
+                        "walk_geometry": geometry,
                     }
                     self._cache[key] = (now, result)
                     return result
@@ -90,6 +115,7 @@ class WalkingService:
             "distance_m": round(est_dist_m),
             "base_walk_sec": round(est_sec),
             "source": "haversine-fallback",
+            "walk_geometry": _fallback_geometry(user_lat, user_lon, stop_lat, stop_lon),
         }
         self._cache[key] = (now, result)
         return result

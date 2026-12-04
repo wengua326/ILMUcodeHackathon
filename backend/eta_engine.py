@@ -291,6 +291,7 @@ class ETAEngine:
                 "adjusted_walk_min": max(1, int(round(walk_sec / 60.0))),
                 "safety_buffer_sec": SAFETY_BUFFER_SEC,
                 "source": walk_base["source"],
+                "walk_geometry": walk_base.get("walk_geometry", []),
             },
             "weather": weather_info,
             "history": history_info,
