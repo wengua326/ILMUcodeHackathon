@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="380" viewBox="0 0 1200 380" role="img" aria-labelledby="hero-title hero-desc">
+  <title id="hero-title">JomBas — Rapid KL Smart Commute Assistant</title>
+  <desc id="hero-desc">JomBas tells Universiti Malaya commuters the exact minute to leave for Rapid KL buses T815 and T789, showing a schematic transit loop and a live 18:50 departure card.</desc>
+
+  <defs>
+    <linearGradient id="bg-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0A1220"/>
+      <stop offset="100%" stop-color="#101D33"/>
+    </linearGradient>
+    <linearGradient id="route-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2589FF"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer signage container (high contrast on both light and dark GitHub themes) -->
+  <rect width="1200" height="380" rx="24" fill="url(#bg-grad)"/>
+  <rect x="1" y="1" width="1198" height="378" rx="23" fill="none" stroke="#1E2F4A" stroke-width="2"/>
+
+  <!-- Left column: identity, value proposition, compact metadata -->
+  <g id="title-block" transform="translate(56 48)">
+    <!-- Brand mark + context pill -->
+    <rect x="0" y="0" width="44" height="44" rx="11" fill="#0057B8"/>
+    <text x="22" y="29" text-anchor="middle" fill="#FFFFFF" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="800">JB</text>
+
+    <rect x="58" y="6" width="444" height="32" rx="16" fill="#16253E" stroke="#243B5E" stroke-width="1.5"/>
+    <circle cx="78" cy="22" r="5" fill="#10B981"/>
+    <text x="94" y="28" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="600">Rapid KL Smart Commute · Universiti Malaya</text>
+
+    <!-- Repository title -->
+    <text x="0" y="122" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="64" font-weight="800" letter-spacing="-1.5">JomBas</text>
+
+    <!-- Plain-language value proposition -->
+    <text x="0" y="172" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="24" font-weight="500">Know the exact minute to step out the door</text>
+    <text x="0" y="206" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="22" font-weight="400">for Rapid KL T815 &amp; T789 with live GPS, rain &amp; AI.</text>
+
+    <!-- Compact route & stack metadata pills -->
+    <g transform="translate(0 244)">
+      <rect x="0" y="0" width="128" height="36" rx="10" fill="#0057B8"/>
+      <text x="64" y="24" text-anchor="middle" fill="#FFFFFF" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="700">T815 · T789</text>
+
+      <rect x="142" y="0" width="144" height="36" rx="10" fill="#132238" stroke="#243B5E" stroke-width="1.5"/>
+      <text x="214" y="24" text-anchor="middle" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="600">Live GTFS-RT</text>
+
+      <rect x="300" y="0" width="142" height="36" rx="10" fill="#132238" stroke="#243B5E" stroke-width="1.5"/>
+      <text x="371" y="24" text-anchor="middle" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="600">AI Scheduler</text>
+
+      <rect x="456" y="0" width="124" height="36" rx="10" fill="#132238" stroke="#243B5E" stroke-width="1.5"/>
+      <text x="518" y="24" text-anchor="middle" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="600">Zero Login</text>
+    </g>
+  </g>
+
+  <!-- Right column: Project-native schematic transit loop + live departure readout -->
+  <g id="project-proof" transform="translate(692 38)">
+    <rect x="0" y="0" width="452" height="304" rx="18" fill="#131E31" stroke="#263A59" stroke-width="1.8"/>
+
+    <!-- Schematic campus loop strip -->
+    <g transform="translate(24 22)">
+      <path d="M 14 28 C 80 4, 175 4, 236 28 C 296 52, 344 52, 392 24" fill="none" stroke="url(#route-grad)" stroke-width="4.5" stroke-linecap="round"/>
+      <!-- Stop nodes -->
+      <circle cx="14" cy="28" r="6" fill="#0B1320" stroke="#2589FF" stroke-width="3"/>
+      <circle cx="122" cy="11" r="6" fill="#0B1320" stroke="#2589FF" stroke-width="3"/>
+      <circle cx="294" cy="43" r="6" fill="#0B1320" stroke="#10B981" stroke-width="3"/>
+      <circle cx="392" cy="24" r="7" fill="#10B981" stroke="#0B1320" stroke-width="2.5"/>
+      <!-- Live bus pulse node -->
+      <circle cx="212" cy="20" r="13" fill="#2589FF" fill-opacity="0.22"/>
+      <circle cx="212" cy="20" r="7.5" fill="#2589FF" stroke="#FFFFFF" stroke-width="2"/>
+    </g>
+
+    <!-- Departure header badges -->
+    <g transform="translate(24 88)">
+      <text x="0" y="22" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="19" font-weight="600">Leave by</text>
+
+      <rect x="92" y="0" width="66" height="30" rx="8" fill="#0057B8"/>
+      <text x="125" y="21" text-anchor="middle" fill="#FFFFFF" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="700">T815</text>
+
+      <rect x="168" y="0" width="114" height="30" rx="15" fill="#0B3B2E" stroke="#10B981" stroke-width="1.2"/>
+      <circle cx="186" cy="15" r="4.5" fill="#10B981"/>
+      <text x="198" y="21" fill="#6EE7B7" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="600">Live GPS</text>
+    </g>
+
+    <!-- Hero leave time -->
+    <g transform="translate(24 134)">
+      <text x="0" y="48" fill="#FFFFFF" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="54" font-weight="700" letter-spacing="-1.5">18:50</text>
+      <text x="182" y="44" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="500">Bus 18:56 · 2m wait</text>
+    </g>
+
+    <!-- Hairline divider -->
+    <line x1="24" y1="202" x2="428" y2="202" stroke="#223452" stroke-width="1.5"/>
+
+    <!-- Compact 2-step timeline -->
+    <g transform="translate(24 222)">
+      <circle cx="9" cy="10" r="5" fill="#F59E0B"/>
+      <line x1="9" y1="18" x2="9" y2="42" stroke="#334B70" stroke-width="2" stroke-dasharray="3 3"/>
+      <text x="26" y="16" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="19" font-weight="500">Walk 4 min → Fakulti Sains Komputer</text>
+
+      <circle cx="9" cy="48" r="5" fill="#10B981"/>
+      <text x="26" y="54" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="19" font-weight="500">Ride T815 (4m) → Perpustakaan UM</text>
+    </g>
+  </g>
+</svg>
