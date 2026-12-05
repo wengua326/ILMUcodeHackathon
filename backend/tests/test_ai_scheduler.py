@@ -116,6 +116,55 @@ def test_llm_invalid_json_falls_back():
     assert result["parser_source"] == "local-fallback"
 
 
+def test_next_day_target_advances_depart_midnight(scheduler: AIScheduler):
+    """Regression (review Blocker 1): a 10am target typed at 16:11 MYT wraps to
+    tomorrow AND advances the bus-lookup midnight — Leg 1 must pick a morning
+    bus (~09:30–09:55) tomorrow, never today's final 23:43 bus."""
+    now = int(datetime(2026, 12, 7, 16, 11, tzinfo=MYT).timestamp())
+    leg = {
+        "label": "Outbound",
+        "destination_query": "perpustakaan um",
+        "target_time": "10:00",
+        "time_type": "arrive_by",
+        "route_hint": None,
+    }
+    origin = {"lat": 3.1282, "lon": 101.6512, "name": "FCSIT"}
+    result = scheduler.plan_leg("30000016", leg, origin, now_ts=now)
+    assert "error" not in result
+    bus_dt = datetime.fromtimestamp(result["bus_departure_ts"], tz=MYT)
+    # tomorrow morning bus (never 23:43 today)
+    assert bus_dt.date() == datetime(2026, 12, 8, tzinfo=MYT).date()
+    assert 9 * 60 + 30 <= bus_dt.hour * 60 + bus_dt.minute <= 9 * 60 + 55
+
+
+def test_chained_legs_same_day_after_leg1(scheduler: AIScheduler):
+    """Regression (review Blocker 1): at 16:11 MYT, 'go Perpustakaan UM at 10am,
+    back KK8 roughly 5pm' — Leg 2's 5pm bumps to tomorrow (Leg 1's day), keeps
+    its own ~17:00 clock time, and departs after Leg 1."""
+    now = int(datetime(2026, 12, 7, 16, 11, tzinfo=MYT).timestamp())
+    parsed = local_parse_prompt("Go Perpustakaan UM at 10am, back KK8 roughly 5pm")
+    origin = {"lat": 3.1282, "lon": 101.6512, "name": "FCSIT"}
+    r1 = scheduler.plan_leg("30000016", parsed["legs"][0], origin, now_ts=now)
+    assert "error" not in r1
+    # chained leg with the departure floor of leg 1's bus
+    origin2 = {
+        "lat": r1["destination"]["lat"],
+        "lon": r1["destination"]["lon"],
+        "name": r1["destination"]["name"],
+    }
+    r2 = scheduler.plan_leg(
+        "30000016", parsed["legs"][1], origin2, now_ts=now, min_target_ts=r1["bus_departure_ts"]
+    )
+    assert "error" not in r2
+    # Leg 2 is tomorrow, around 17:00 (its own clock time), after Leg 1
+    d2 = datetime.fromtimestamp(r2["bus_departure_ts"], tz=MYT)
+    assert d2.date() == datetime(2026, 12, 8, tzinfo=MYT).date()
+    assert r2["bus_departure_ts"] > r1["bus_departure_ts"]
+    # 'roughly 5pm' => bus within ~[16:30, 18:15]
+    minutes = d2.hour * 60 + d2.minute
+    assert 16 * 60 + 30 <= minutes <= 18 * 60 + 15
+
+
 # ---------------------------------------------------------------------------
 # Dynamic planning (real GTFS, gap warnings, leg chaining)
 # ---------------------------------------------------------------------------

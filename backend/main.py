@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import secrets
 import time as _time
+from datetime import datetime
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -512,6 +513,9 @@ def api_schedule_parse_and_plan(payload: ScheduleParseRequest) -> dict[str, Any]
     saved_ids: list[int] = []
     # Leg 1 origin: user's current position; later legs chain from previous dest
     origin = {"lat": payload.user_lat, "lon": payload.user_lon, "name": "Your location"}
+    # Chained-leg day guard: a later leg never departs before the previous leg
+    # (if Leg 1 wrapped to tomorrow, Leg 2's "5pm" means tomorrow, not today).
+    prev_leg_floor_ts = 0
     for leg in parsed.get("legs", []):
         # honor an explicit route hint per leg
         leg_route = _resolve_route_id(route_id, leg.get("route_hint"))
@@ -521,10 +525,13 @@ def api_schedule_parse_and_plan(payload: ScheduleParseRequest) -> dict[str, Any]
             origin,
             now_ts=now_ts,
             simulate_rain=payload.simulate_rain,
+            min_target_ts=prev_leg_floor_ts,
         )
         if "error" in result:
             planned.append({"leg_label": leg.get("label"), "error": result["error"]})
             continue
+        if result.get("bus_departure_ts"):
+            prev_leg_floor_ts = max(prev_leg_floor_ts, result["bus_departure_ts"])
         route_info = gtfs_store.routes.get(leg_route, {})
         result["route_id"] = leg_route
         result["route_short_name"] = route_info.get("route_short_name", leg_route)

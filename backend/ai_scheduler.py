@@ -370,6 +370,7 @@ class AIScheduler:
         origin: dict[str, Any],
         now_ts: int,
         simulate_rain: bool = False,
+        min_target_ts: int = 0,
     ) -> dict[str, Any]:
         """Compute the real plan for one leg: boarding stop, bus, leave time, gap."""
         # Resolve destination via route stops / aliases / geocode
@@ -423,7 +424,25 @@ class AIScheduler:
             target_sec = int(hh) * 3600 + int(mm) * 60
             target_ts = depart_midnight + target_sec
             if target_ts < now_ts - 300:
-                target_ts += 86400  # clearly past: tomorrow
+                # clearly past: tomorrow — advance the bus-lookup midnight too,
+                # so today's departures are never compared against tomorrow's target
+                target_ts += 86400
+                depart_midnight += 86400
+            # Chained-leg day guard: a later leg keeps its own clock time but
+            # never lands before the previous leg (an HH:MM string alone cannot
+            # carry the day). 'roughly 5pm' after a tomorrow-10am outbound
+            # becomes tomorrow 17:00 — same time, correct day.
+            if min_target_ts and target_ts < min_target_ts:
+                floor_midnight = int(
+                    datetime.fromtimestamp(min_target_ts, tz=MYT)
+                    .replace(hour=0, minute=0, second=0, microsecond=0)
+                    .timestamp()
+                )
+                bumped = floor_midnight + target_sec
+                if bumped < min_target_ts:
+                    bumped += 86400
+                target_ts = bumped
+                depart_midnight = floor_midnight + (86400 if bumped >= floor_midnight + 86400 else 0)
         else:
             target_ts = now_ts
             time_type = "depart_around"
