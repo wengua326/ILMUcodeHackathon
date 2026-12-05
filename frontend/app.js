@@ -38,6 +38,10 @@
     // Impact state
     impactModalOpen: false,
     impactRange: "day",
+    // Scheduler state
+    scheduledLegs: [],
+    alerted15: new Set(),
+    alerted3: new Set(),
     routes: [],
     stops: [],
     lastEtaResponse: null,
@@ -77,6 +81,7 @@
 
     await loadRoutes();
     await selectRoute(state.routeId, state.stopId);
+    loadSchedule();
     startAutoRefresh();
   }
 
@@ -200,6 +205,12 @@
     $("btn-impact").addEventListener("click", () => setImpactModal(!state.impactModalOpen));
     $("btn-close-impact").addEventListener("click", () => setImpactModal(false));
     $("impact-backdrop").addEventListener("click", () => setImpactModal(false));
+
+    // AI scheduler ask bar
+    $("btn-ask-plan").addEventListener("click", submitAskPrompt);
+    $("ask-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") submitAskPrompt();
+    });
     document.querySelectorAll(".impact-tab").forEach((tab) => {
       tab.addEventListener("click", () => {
         state.impactRange = tab.dataset.range;
@@ -1759,6 +1770,214 @@
   }
 
   // ------------------------------------------------------------------------
+  // AI scheduler — Ask JomBas natural-language planning + scheduled legs
+  // ------------------------------------------------------------------------
+  async function submitAskPrompt() {
+    const prompt = $("ask-input").value.trim();
+    if (prompt.length < 3) return;
+    const btn = $("btn-ask-plan");
+    btn.disabled = true;
+    btn.textContent = "…";
+    try {
+      const res = await fetch("/api/schedule/parse-and-plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt,
+          route_id: state.routeId,
+          user_lat: state.userLat,
+          user_lon: state.userLon,
+          save: true,
+          simulate_rain: state.simulateRain,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      // Load Leg 1 onto the map + trip card right away
+      const leg1 = (data.legs || []).find((l) => !l.error);
+      if (leg1) {
+        state.destination = {
+          type: "place",
+          name: leg1.destination.name,
+          lat: leg1.destination.lat,
+          lon: leg1.destination.lon,
+          sourceInput: prompt,
+        };
+        $("dest-search").value = leg1.destination.name;
+        $("btn-clear-dest").classList.remove("is-hidden");
+        drawDestinationMarker();
+        refreshEta();
+      }
+      await loadSchedule();
+    } catch (err) {
+      console.error("ask plan error", err);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Plan";
+    }
+  }
+
+  async function loadSchedule() {
+    try {
+      const res = await fetch("/api/schedule?user_id=web-commuter");
+      if (!res.ok) return;
+      const data = await res.json();
+      state.scheduledLegs = data.trips || [];
+      renderSchedule();
+      checkPreDepartureAlerts();
+    } catch (err) {
+      console.error("schedule fetch error", err);
+    }
+  }
+
+  function renderSchedule() {
+    const panel = $("schedule-panel");
+    const box = $("schedule-legs");
+    if (!state.scheduledLegs.length) {
+      panel.classList.add("is-hidden");
+      return;
+    }
+    panel.classList.remove("is-hidden");
+    box.innerHTML = "";
+    for (const t of state.scheduledLegs) {
+      const card = document.createElement("div");
+      card.className = "schedule-leg-card";
+      const badge = t.match_type === "Live GPS" ? "tag-live" : "tag-scheduled";
+      const gapLine = t.gap_warning
+        ? `<div class="schedule-gap">⚠️ Miss ${t.bus_departure_myt} → next bus ${t.next_bus_myt} (+${t.gap_to_next_min} min wait)</div>`
+        : "";
+      const isReturn = /return/i.test(t.leg_label || "");
+      card.innerHTML = `
+        <div class="schedule-leg-head">
+          <span class="route-item-code">${escapeHtml(t.route_short_name || t.route_id)}</span>
+          <span class="schedule-leg-label">${escapeHtml(t.leg_label || "Leg")}${isReturn ? " · 🔁" : ""}</span>
+          <span class="tag ${badge}">${escapeHtml(t.match_type || "Scheduled")}</span>
+        </div>
+        <div class="schedule-leg-route">${escapeHtml(t.origin_name || "Your location")} → ${escapeHtml(t.dest_name || "")}</div>
+        <div class="schedule-leg-times">
+          <span class="schedule-time-pill">Leave by <strong>${escapeHtml(t.recommended_leave_myt || "—")}</strong></span>
+          <span class="schedule-time-pill">Board <strong>${escapeHtml(t.boarding_stop_name || "—")}</strong></span>
+          <span class="schedule-time-pill">Bus <strong>${escapeHtml(t.bus_departure_myt || "—")}</strong></span>
+        </div>
+        ${gapLine}
+        <div class="schedule-leg-actions">
+          <button class="schedule-mini-btn" data-view="${t.id}" type="button">View on Map</button>
+          <a class="schedule-mini-btn" href="/api/schedule/${t.id}/ics" download>📅 Calendar (.ics)</a>
+          <button class="schedule-mini-btn" data-test="${t.id}" type="button">🔔 Test Alert</button>
+          <button class="schedule-mini-btn is-del" data-del="${t.id}" type="button">×</button>
+        </div>
+      `;
+      box.appendChild(card);
+    }
+    // wire actions
+    box.querySelectorAll("[data-view]").forEach((b) =>
+      b.addEventListener("click", () => viewScheduledLeg(Number(b.dataset.view)))
+    );
+    box.querySelectorAll("[data-test]").forEach((b) =>
+      b.addEventListener("click", () => testScheduledAlert(Number(b.dataset.test)))
+    );
+    box.querySelectorAll("[data-del]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        await fetch(`/api/schedule/${b.dataset.del}`, { method: "DELETE" });
+        loadSchedule();
+      })
+    );
+  }
+
+  function viewScheduledLeg(tripId) {
+    const t = state.scheduledLegs.find((x) => x.id === tripId);
+    if (!t) return;
+    // center the map on the leg's origin → destination
+    if (t.origin_lat && t.dest_lat) {
+      map.fitBounds(
+        [
+          [t.origin_lat, t.origin_lon],
+          [t.dest_lat, t.dest_lon],
+        ],
+        { padding: [60, 60], maxZoom: 15 }
+      );
+    }
+    // set the trip card destination to this leg
+    state.destination = {
+      type: "place",
+      name: t.dest_name,
+      lat: t.dest_lat,
+      lon: t.dest_lon,
+    };
+    $("dest-search").value = t.dest_name || "";
+    $("btn-clear-dest").classList.remove("is-hidden");
+    drawDestinationMarker();
+    // set depart time to the bus time
+    if (t.bus_departure_myt) {
+      state.departTime = t.bus_departure_myt;
+      $("depart-time-input").value = t.bus_departure_myt;
+    }
+    refreshEta();
+  }
+
+  function testScheduledAlert(tripId) {
+    const t = state.scheduledLegs.find((x) => x.id === tripId);
+    if (!t) return;
+    const gap = t.gap_to_next_min ? ` — next bus after is +${t.gap_to_next_min} min later!` : "!";
+    fireSchedulerAlert(
+      `⏰ Heads up: Leave at ${t.recommended_leave_myt} for ${t.route_short_name} to ${t.dest_name}${gap}`,
+      true
+    );
+  }
+
+  function checkPreDepartureAlerts() {
+    const now = Math.floor(Date.now() / 1000);
+    for (const t of state.scheduledLegs) {
+      if (t.status !== "active" || !t.recommended_leave_ts) continue;
+      const delta = t.recommended_leave_ts - now;
+      if (delta <= 15 * 60 && delta > 3 * 60 && !state.alerted15.has(t.id)) {
+        state.alerted15.add(t.id);
+        const gap = t.gap_to_next_min ? ` — next bus after is +${t.gap_to_next_min} min later!` : "!";
+        fireSchedulerAlert(
+          `⏰ Heads up: Leave at ${t.recommended_leave_myt} for ${t.route_short_name} to ${t.dest_name}${gap}`,
+          false
+        );
+      }
+      if (delta <= 3 * 60 && delta > -60 && !state.alerted3.has(t.id)) {
+        state.alerted3.add(t.id);
+        fireSchedulerAlert(
+          `🏃 Leave NOW for ${t.route_short_name} at ${t.boarding_stop_name}!`,
+          false
+        );
+      }
+    }
+  }
+
+  function fireSchedulerAlert(message, isTest) {
+    // on-screen banner (reuses the bell banner styles via its own element)
+    let banner = document.getElementById("scheduler-alert-banner");
+    if (!banner) {
+      banner = document.createElement("div");
+      banner.id = "scheduler-alert-banner";
+      banner.className = "bell-banner";
+      const tripCard = document.querySelector(".trip-card");
+      tripCard.prepend(banner);
+    }
+    banner.innerHTML = `
+      <div class="bell-banner-main">${escapeHtml(message)}</div>
+      <button class="bell-banner-btn" type="button" onclick="this.parentElement.remove()">Dismiss</button>
+    `;
+    banner.classList.remove("is-hidden");
+    // chime + vibration + notification
+    playBellChime();
+    try {
+      navigator.vibrate?.([250, 120, 250]);
+    } catch (_) {}
+    if ("Notification" in window && Notification.permission === "granted") {
+      try {
+        new Notification("JomBas · Departure reminder", { body: message });
+      } catch (_) {}
+    } else if (isTest && "Notification" in window && Notification.permission === "default") {
+      Notification.requestPermission().catch(() => {});
+    }
+  }
+
+  // ------------------------------------------------------------------------
   // Interactive actions
   // ------------------------------------------------------------------------
   function setMode(isReplay) {
@@ -1842,8 +2061,10 @@
     state.autoPollTimer = setInterval(() => {
       if (!state.demoMode) {
         refreshEta();
+        loadSchedule(); // scheduler legs: refresh + pre-departure alerts (every 30s via 2nd tick)
       }
     }, 15000);
+    // every other poll (30s): the loadSchedule above already covers it at 15s cadence
   }
 
   // Click-away closes destination results

@@ -119,6 +119,36 @@ class Database:
                     expires_at INTEGER NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS scheduled_trips (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id TEXT NOT NULL DEFAULT 'web-commuter',
+                    prompt TEXT,
+                    route_id TEXT NOT NULL,
+                    route_short_name TEXT,
+                    leg_label TEXT,
+                    origin_lat REAL,
+                    origin_lon REAL,
+                    origin_name TEXT,
+                    dest_lat REAL,
+                    dest_lon REAL,
+                    dest_name TEXT,
+                    boarding_stop_id TEXT,
+                    boarding_stop_name TEXT,
+                    alighting_stop_name TEXT,
+                    target_time_myt TEXT,
+                    time_type TEXT,
+                    recommended_leave_ts INTEGER,
+                    recommended_leave_myt TEXT,
+                    bus_departure_ts INTEGER,
+                    bus_departure_myt TEXT,
+                    next_bus_myt TEXT,
+                    gap_to_next_min INTEGER,
+                    gap_warning TEXT,
+                    match_type TEXT,
+                    status TEXT DEFAULT 'active',
+                    created_at INTEGER NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS replay_frames (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     recorded_at INTEGER NOT NULL,
@@ -731,6 +761,90 @@ class Database:
                 "DELETE FROM safe_rides WHERE expires_at < ?", (now - 86400,)
             )
         return cur.rowcount
+
+    # ------------------------------------------------------------------
+    # Scheduled trips (AI commute scheduler)
+    # ------------------------------------------------------------------
+    def save_scheduled_trip(self, trip: dict[str, Any]) -> dict[str, Any]:
+        now = int(time.time())
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO scheduled_trips
+                    (user_id, prompt, route_id, route_short_name, leg_label,
+                     origin_lat, origin_lon, origin_name, dest_lat, dest_lon, dest_name,
+                     boarding_stop_id, boarding_stop_name, alighting_stop_name,
+                     target_time_myt, time_type, recommended_leave_ts, recommended_leave_myt,
+                     bus_departure_ts, bus_departure_myt, next_bus_myt, gap_to_next_min,
+                     gap_warning, match_type, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)
+                """,
+                (
+                    trip.get("user_id", "web-commuter"),
+                    trip.get("prompt"),
+                    trip.get("route_id"),
+                    trip.get("route_short_name"),
+                    trip.get("leg_label"),
+                    trip.get("origin_lat"),
+                    trip.get("origin_lon"),
+                    trip.get("origin_name"),
+                    trip.get("dest_lat"),
+                    trip.get("dest_lon"),
+                    trip.get("dest_name"),
+                    trip.get("boarding_stop_id"),
+                    trip.get("boarding_stop_name"),
+                    trip.get("alighting_stop_name"),
+                    trip.get("target_time_myt"),
+                    trip.get("time_type"),
+                    trip.get("recommended_leave_ts"),
+                    trip.get("recommended_leave_myt"),
+                    trip.get("bus_departure_ts"),
+                    trip.get("bus_departure_myt"),
+                    trip.get("next_bus_myt"),
+                    trip.get("gap_to_next_min"),
+                    trip.get("gap_warning"),
+                    trip.get("match_type"),
+                    now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM scheduled_trips WHERE id = ?", (cur.lastrowid,)
+            ).fetchone()
+        return dict(row)
+
+    def list_scheduled_trips(self, user_id: str = "web-commuter") -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM scheduled_trips WHERE user_id = ? ORDER BY id ASC",
+                (user_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_scheduled_trip(self, trip_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM scheduled_trips WHERE id = ?", (trip_id,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def delete_scheduled_trip(self, trip_id: int) -> bool:
+        with self.connect() as conn:
+            cur = conn.execute("DELETE FROM scheduled_trips WHERE id = ?", (trip_id,))
+        return cur.rowcount > 0
+
+    def update_scheduled_trip_fields(
+        self, trip_id: int, fields: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Update dynamic fields (recommended leave, match type, status...) in place."""
+        if not fields:
+            return self.get_scheduled_trip(trip_id)
+        cols = ", ".join(f"{k} = ?" for k in fields)
+        with self.connect() as conn:
+            conn.execute(
+                f"UPDATE scheduled_trips SET {cols} WHERE id = ?",
+                (*fields.values(), trip_id),
+            )
+        return self.get_scheduled_trip(trip_id)
 
     def get_usage_stats(self, user_id: str | None = None) -> dict[str, Any]:
         with self.connect() as conn:

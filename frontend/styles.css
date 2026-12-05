@@ -2417,3 +2417,156 @@ select:focus {
   color: var(--ink-muted);
   line-height: 1.5;
 }
+
+/* ==========================================================================
+   Sprint 7: Ask JomBas natural-language bar + planned trips panel
+   ========================================================================== */
+.ask-bar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.ask-bar input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 0.9rem;
+  padding: 11px 14px;
+  border: 1.5px solid var(--border-hairline);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.ask-bar input:focus {
+  outline: 2px solid #0057b8;
+  outline-offset: -1px;
+}
+
+.ask-btn {
+  flex-shrink: 0;
+  padding: 11px 20px;
+  border: none;
+  border-radius: 10px;
+  background: #0f172a;
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ask-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.schedule-panel {
+  margin-bottom: 14px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  background: #f8fafc;
+  padding: 12px;
+}
+
+.schedule-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.schedule-title {
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-muted);
+}
+
+.schedule-leg-card {
+  background: #fff;
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 8px;
+}
+
+.schedule-leg-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.schedule-leg-label {
+  font-weight: 700;
+  font-size: 0.85rem;
+  color: var(--ink-primary);
+  flex: 1;
+}
+
+.schedule-leg-route {
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+  margin-bottom: 6px;
+}
+
+.schedule-leg-times {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.schedule-time-pill {
+  font-size: 0.75rem;
+  background: #eaf2ff;
+  color: #1e3a5f;
+  border-radius: 999px;
+  padding: 4px 10px;
+}
+
+.schedule-time-pill strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.schedule-gap {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #b45309;
+  background: #fef3c7;
+  border: 1px solid #fcd34d;
+  border-radius: 8px;
+  padding: 7px 10px;
+  margin-bottom: 6px;
+}
+
+.schedule-leg-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.schedule-mini-btn {
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 5px 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.schedule-mini-btn:hover {
+  border-color: #0057b8;
+  color: #0057b8;
+}
+
+.schedule-mini-btn.is-del {
+  border-color: #fecaca;
+  color: #b91c1c;
+}

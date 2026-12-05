@@ -55,6 +55,11 @@ DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 POLL_INTERVAL_SECONDS = int(os.getenv("POLL_INTERVAL_SECONDS", "30"))
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+# Optional LLM for the natural-language scheduler (OpenAI-compatible endpoint).
+# Empty = deterministic local EN/BM/Manglish fallback parser (always available).
+LLM_API_KEY = os.getenv("LLM_API_KEY", "").strip()
+LLM_BASE_URL = os.getenv("LLM_BASE_URL", "").strip()
+LLM_MODEL = os.getenv("LLM_MODEL", "").strip()
 ENABLE_TELEGRAM_BOT = os.getenv("ENABLE_TELEGRAM_BOT", "false").strip().lower() in (
     "1",
     "true",
