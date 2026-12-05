@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JomBas · Safe Ride Status</title>
+  <meta name="description" content="Live safe ride status for a JomBas commuter." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Space+Grotesk:wght@600;700&display=swap"
+    rel="stylesheet"
+  />
+  <style>
+    :root {
+      --ink-primary: #0f172a;
+      --ink-secondary: #475569;
+      --ink-muted: #64748b;
+      --border: #e2e8f0;
+      --blue: #0057b8;
+      --emerald: #047857;
+      --amber: #b45309;
+      --red: #dc2626;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "DM Sans", system-ui, sans-serif;
+      background: #f3f5f8;
+      color: var(--ink-primary);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .card {
+      width: 100%;
+      max-width: 480px;
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+    .brand-mark {
+      width: 30px; height: 30px;
+      background: var(--blue);
+      color: #fff;
+      border-radius: 8px;
+      display: flex; align-items: center; justify-content: center;
+      font-family: "Space Grotesk", sans-serif;
+      font-weight: 700;
+      font-size: 0.8rem;
+    }
+    .brand-name { font-weight: 700; font-size: 1rem; }
+    .status-badge {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 14px;
+      border-radius: 12px;
+      font-weight: 700;
+      font-size: 1.1rem;
+      margin-bottom: 16px;
+    }
+    .status-badge.is-active { background: #ecfdf5; color: var(--emerald); }
+    .status-badge.is-arrived { background: #eff6ff; color: var(--blue); }
+    .status-badge.is-overdue { background: #fef3c7; color: var(--amber); }
+    .status-badge.is-ended { background: #f1f5f9; color: var(--ink-muted); }
+    .status-dot {
+      width: 12px; height: 12px; border-radius: 50%;
+      background: currentColor;
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.9rem;
+    }
+    .row:last-of-type { border-bottom: none; }
+    .row-key { color: var(--ink-muted); }
+    .row-val { font-weight: 600; text-align: right; }
+    .refresh-note {
+      margin-top: 14px;
+      font-size: 0.75rem;
+      color: var(--ink-muted);
+      text-align: center;
+      font-family: "JetBrains Mono", monospace;
+    }
+    .error-box {
+      text-align: center;
+      padding: 30px 10px;
+      color: var(--ink-muted);
+    }
+    .error-box strong { color: var(--ink-primary); font-size: 1.1rem; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="brand">
+      <span class="brand-mark">JB</span>
+      <span class="brand-name">JomBas · Safe Ride</span>
+    </div>
+    <div id="content">
+      <div class="status-badge is-active"><span class="status-dot"></span> Loading ride status…</div>
+    </div>
+    <div class="refresh-note">auto-refreshes every 15s</div>
+  </div>
+
+  <script>
+    (() => {
+      const token = window.location.pathname.split("/").pop();
+      const content = document.getElementById("content");
+
+      const fmtStatus = (ride) => {
+        if (ride.status === "arrived_safe") {
+          return { cls: "is-arrived", icon: "✅", label: "Arrived safely" };
+        }
+        if (ride.status === "ended") {
+          return { cls: "is-ended", icon: "🚌", label: "Ride ended" };
+        }
+        if (ride.is_overdue) {
+          return { cls: "is-overdue", icon: "⚠️", label: "Overdue check-in" };
+        }
+        return { cls: "is-active", icon: "🟢", label: "On the bus" };
+      };
+
+      const render = (ride) => {
+        const s = fmtStatus(ride);
+        const rows = [
+          ["Route", ride.route_short_name || "—"],
+          ["Bus Plate", ride.license_plate || "—"],
+          ["From", ride.boarding_stop || "—"],
+          ["To", ride.alighting_stop || "—"],
+          ["ETA", ride.eta_arrival_myt || "—"],
+        ]
+          .map(
+            ([k, v]) =>
+              `<div class="row"><span class="row-key">${k}</span><span class="row-val">${String(v)}</span></div>`
+          )
+          .join("");
+        content.innerHTML = `
+          <div class="status-badge ${s.cls}"><span>${s.icon}</span> ${s.label}</div>
+          ${rows}
+        `;
+      };
+
+      const renderError = () => {
+        content.innerHTML = `
+          <div class="error-box">
+            <strong>Ride link not found</strong><br/><br/>
+            This safe-ride link has expired (links last 4 hours) or was never shared.
+          </div>
+        `;
+      };
+
+      const fetchStatus = async () => {
+        try {
+          const res = await fetch(`/api/safe-rides/${encodeURIComponent(token)}`);
+          if (!res.ok) {
+            renderError();
+            return;
+          }
+          render(await res.json());
+        } catch (err) {
+          console.error("safe ride fetch error", err);
+        }
+      };
+
+      fetchStatus();
+      setInterval(fetchStatus, 15000);
+    })();
+  </script>
+</body>
+</html>

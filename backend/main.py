@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -141,6 +142,30 @@ class CheckinRequest(BaseModel):
     wait_min: float | None = Field(default=None, ge=0, le=120)
     typical_headway_min: float | None = Field(default=20.0, ge=5, le=90)
     notes: str | None = Field(default=None, max_length=240)
+    # Sprint 6 impact fields (backward-compatible)
+    route_short_name: str | None = Field(default=None, max_length=32)
+    boarding_stop_name: str | None = Field(default=None, max_length=120)
+    alighting_stop_name: str | None = Field(default=None, max_length=120)
+    distance_km: float | None = Field(default=None, ge=0, le=200)
+    grab_est_rm: float | None = Field(default=None, ge=0, le=500)
+    bus_fare_rm: float | None = Field(default=1.0, ge=0, le=50)
+
+
+class SafeRideCreateRequest(BaseModel):
+    route_short_name: str = Field(max_length=32)
+    license_plate: str | None = Field(default=None, max_length=32)
+    boarding_stop: str = Field(max_length=120)
+    alighting_stop: str = Field(max_length=120)
+    eta_arrival_myt: str = Field(max_length=8)
+    eta_arrival_ts: int = Field(ge=0)
+    last_lat: float | None = Field(default=None, ge=-90, le=90)
+    last_lon: float | None = Field(default=None, ge=-180, le=180)
+
+
+class SafeRidePatchRequest(BaseModel):
+    status: str | None = Field(default=None, pattern="^(arrived_safe|ended)$")
+    last_lat: float | None = Field(default=None, ge=-90, le=90)
+    last_lon: float | None = Field(default=None, ge=-180, le=180)
 
 
 @app.get("/api/health")
@@ -266,6 +291,12 @@ def api_create_checkin(payload: CheckinRequest) -> dict[str, Any]:
         wait_min=payload.wait_min,
         estimated_saved_min=est_saved,
         notes=payload.notes,
+        route_short_name=payload.route_short_name,
+        boarding_stop_name=payload.boarding_stop_name,
+        alighting_stop_name=payload.alighting_stop_name,
+        distance_km=payload.distance_km,
+        grab_est_rm=payload.grab_est_rm,
+        bus_fare_rm=payload.bus_fare_rm,
     )
     return {"checkin": record, "stats": db.get_usage_stats()}
 
@@ -273,6 +304,56 @@ def api_create_checkin(payload: CheckinRequest) -> dict[str, Any]:
 @app.get("/api/stats")
 def api_stats(user_id: str | None = Query(default=None)) -> dict[str, Any]:
     return db.get_usage_stats(user_id=user_id)
+
+
+@app.get("/api/impact")
+def api_impact(
+    range: str = Query(default="week", pattern="^(day|week|month|all)$"),
+    user_id: str = Query(default="web-commuter", max_length=64),
+) -> dict[str, Any]:
+    """Transparent commute impact stats (honest zeros on empty DB)."""
+    return db.get_impact_stats(range, user_id=user_id)
+
+
+# ---------------------------------------------------------------------------
+# Safe rides: shareable live status (zero PII, 4-hour TTL)
+# ---------------------------------------------------------------------------
+@app.post("/api/safe-rides")
+def api_create_safe_ride(payload: SafeRideCreateRequest) -> dict[str, Any]:
+    token = secrets.token_urlsafe(8)
+    ride = db.create_safe_ride(
+        token=token,
+        route_short_name=payload.route_short_name,
+        license_plate=payload.license_plate or "",
+        boarding_stop=payload.boarding_stop,
+        alighting_stop=payload.alighting_stop,
+        eta_arrival_myt=payload.eta_arrival_myt,
+        eta_arrival_ts=payload.eta_arrival_ts,
+    )
+    if payload.last_lat is not None and payload.last_lon is not None:
+        db.update_safe_ride(token, last_lat=payload.last_lat, last_lon=payload.last_lon)
+    return {"token": token, "share_url": f"/safe/{token}", "ride": ride}
+
+
+@app.get("/api/safe-rides/{token}")
+def api_get_safe_ride(token: str) -> dict[str, Any]:
+    ride = db.get_safe_ride(token)
+    if ride is None:
+        raise HTTPException(status_code=404, detail="Safe ride not found or expired")
+    return ride
+
+
+@app.patch("/api/safe-rides/{token}")
+def api_patch_safe_ride(token: str, payload: SafeRidePatchRequest) -> dict[str, Any]:
+    ride = db.update_safe_ride(
+        token,
+        status=payload.status,
+        last_lat=payload.last_lat,
+        last_lon=payload.last_lon,
+    )
+    if ride is None:
+        raise HTTPException(status_code=404, detail="Safe ride not found or expired")
+    return ride
 
 
 @app.get("/api/geocode")
@@ -375,3 +456,12 @@ def serve_index():
     if not index_path.exists():
         return {"message": "JomBas API is running. Frontend not built yet."}
     return FileResponse(str(index_path))
+
+
+@app.get("/safe/{token}", include_in_schema=False)
+def serve_safe_ride(token: str):
+    """Zero-login live ride status page (auto-refreshes every 15s via JS)."""
+    safe_path = FRONTEND_DIR / "safe.html"
+    if not safe_path.exists():
+        return {"message": "Safe ride page not built yet."}
+    return FileResponse(str(safe_path))
