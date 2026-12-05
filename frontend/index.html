@@ -174,10 +174,31 @@
       <div id="plan-itinerary" class="plan-itinerary"></div>
       <div id="plan-nudge" class="plan-nudge is-hidden"></div>
 
+      <!-- Last-Bus banners (night relevance only) -->
+      <div id="lastbus-banner" class="lastbus-banner is-hidden"></div>
+      <div id="return-lastbus-banner" class="lastbus-banner is-return is-hidden"></div>
+
+      <!-- Bell alert banner (fires once per ride) -->
+      <div id="bell-banner" class="bell-banner is-hidden" role="alert">
+        <div class="bell-banner-main">🔔 Next stop is yours — ring the bus bell!</div>
+        <div id="bell-banner-sub" class="bell-banner-sub"></div>
+        <button id="btn-got-off" class="bell-banner-btn" type="button">I got off</button>
+      </div>
+
+      <!-- Ride-watch live status -->
+      <div id="ride-watch-bar" class="ride-watch-bar is-hidden">
+        <span id="ride-watch-text" class="ride-watch-text">Watching stop…</span>
+        <button id="btn-test-bell" class="ride-watch-test" type="button">Test bell</button>
+        <button id="btn-stop-watch" class="ride-watch-stop" type="button" title="Stop watching">✕</button>
+      </div>
+
       <!-- Action row -->
       <div class="hero-actions">
         <button id="btn-missed-bus" class="primary-action-btn" type="button">
           Missed the bus?
+        </button>
+        <button id="btn-ride-watch" class="secondary-action-btn is-hidden" type="button">
+          🔔 On the bus
         </button>
         <button id="btn-jump-live" class="secondary-action-btn is-hidden" type="button">
           ⚡ Jump to active live route

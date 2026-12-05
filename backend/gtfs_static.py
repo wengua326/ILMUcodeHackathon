@@ -406,6 +406,64 @@ class GTFSStaticStore:
             active.append(literal)
         return active
 
+    def get_last_bus_by_seq(
+        self,
+        route_id: str,
+        stop_sequence: int,
+        stop_id: str,
+        alighting_stop_id: str | None = None,
+        now_ts: int | None = None,
+    ) -> dict[str, Any] | None:
+        """Final scheduled departure at an exact (seq, stop) for today's services.
+
+        Sequence- and destination-aware: when `alighting_stop_id` is given, only
+        trips that reach the alighting stop at a LATER stop_sequence qualify.
+        Handles GTFS 24:xx:xx post-midnight seconds (kept > 86400 internally).
+        Works for both rapid-bus-mrtfeeder numeric service ids and
+        rapid-bus-kl literal "weekday"/"weekend".
+        """
+        active = self.get_active_service_ids(now_ts)
+        best_dep_sec = -1
+        best_trip_id: str | None = None
+        for tid, trip in self.trips.items():
+            if trip["route_id"] != route_id:
+                continue
+            if trip["service_id"] not in active:
+                continue
+            rows = self.trip_stop_times.get(tid)
+            if not rows:
+                continue
+            dep_sec = None
+            alight_seq = None
+            for seq, sid, arr, dep in rows:
+                if seq == stop_sequence and sid == stop_id:
+                    dep_sec = _hms_to_sec(dep or arr)
+                elif alighting_stop_id is not None and sid == alighting_stop_id and seq > stop_sequence:
+                    if alight_seq is None or seq < alight_seq:
+                        alight_seq = seq
+            if dep_sec is None or dep_sec < 0:
+                continue
+            if alighting_stop_id is not None and alight_seq is None:
+                continue  # this trip never reaches the alighting stop after boarding
+            if dep_sec > best_dep_sec:
+                best_dep_sec = dep_sec
+                best_trip_id = tid
+
+        if best_trip_id is None or best_dep_sec < 0:
+            return None
+
+        dt = datetime.fromtimestamp(now_ts or int(time.time()), tz=MYT)
+        # Normalize display time mod 24h (GTFS 24:xx -> 00:xx next day)
+        hh = (best_dep_sec // 3600) % 24
+        mm = (best_dep_sec % 3600) // 60
+        return {
+            "last_bus_time_myt": f"{hh:02d}:{mm:02d}",
+            "last_bus_sec": best_dep_sec,
+            "last_trip_id": best_trip_id,
+            "service_date_myt": dt.strftime("%Y-%m-%d"),
+            "source": "Scheduled · Rapid KL Timetable",
+        }
+
     def get_trip_end_sec(self, trip_id: str) -> int | None:
         """Final stop's scheduled arrival/departure seconds-of-day for a trip.
 
