@@ -33,24 +33,59 @@ logger = logging.getLogger(__name__)
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 # KL/PJ bounding box per spec: viewbox=101.50,3.28,101.80,2.95&bounded=1
 NOMINATIM_VIEWBOX = "101.50,3.28,101.80,2.95"
+PHOTON_URL = "https://photon.komoot.io/api/"
+PHOTON_BIAS_LAT = 3.1209
+PHOTON_BIAS_LON = 101.6538
+PHOTON_BBOX = "101.50,2.95,101.80,3.28"
 GEOCODE_CACHE_TTL_SEC = 600  # 10 minutes
 MAX_BOARDING_CANDIDATES = 5
 
 
 class NominatimGeocoder:
-    """Lightweight OpenStreetMap Nominatim proxy with in-memory TTL cache."""
+    """Proximity-biased KL/PJ geocoder (Photon primary + Nominatim fallback) with TTL cache."""
 
     def __init__(self) -> None:
         self._cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 
-    def search(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
-        q = query.strip()
-        if not q:
+    def _search_photon(self, q: str, limit: int) -> list[dict[str, Any]]:
+        try:
+            resp = httpx.get(
+                PHOTON_URL,
+                params={
+                    "q": q,
+                    "lat": PHOTON_BIAS_LAT,
+                    "lon": PHOTON_BIAS_LON,
+                    "limit": limit,
+                    "bbox": PHOTON_BBOX,
+                },
+                headers={"User-Agent": "JomBas-Commute/1.0"},
+                timeout=5.0,
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+            if not isinstance(payload, dict):
+                return []
+            results: list[dict[str, Any]] = []
+            for feat in (payload.get("features") or [])[:limit]:
+                try:
+                    coords = feat["geometry"]["coordinates"]
+                    lon, lat = float(coords[0]), float(coords[1])
+                    props = feat.get("properties") or {}
+                    parts = []
+                    for key in ("name", "street", "district", "city"):
+                        val = (props.get(key) or "").strip()
+                        if val and val not in parts:
+                            parts.append(val)
+                    label = ", ".join(parts) if parts else q
+                    results.append({"name": label, "lat": lat, "lon": lon})
+                except (KeyError, IndexError, ValueError, TypeError):
+                    continue
+            return results
+        except Exception as exc:
+            logger.warning("Photon search failed for %r: %s", q, exc)
             return []
-        now = time.time()
-        cached = self._cache.get(q.lower())
-        if cached and (now - cached[0]) < GEOCODE_CACHE_TTL_SEC:
-            return cached[1]
+
+    def _search_nominatim(self, q: str, limit: int) -> list[dict[str, Any]]:
         try:
             resp = httpx.get(
                 NOMINATIM_URL,
@@ -65,8 +100,11 @@ class NominatimGeocoder:
                 timeout=6.0,
             )
             resp.raise_for_status()
+            payload = resp.json()
+            if not isinstance(payload, list):
+                return []
             results: list[dict[str, Any]] = []
-            for item in resp.json()[:limit]:
+            for item in payload[:limit]:
                 try:
                     results.append(
                         {
@@ -77,11 +115,34 @@ class NominatimGeocoder:
                     )
                 except (KeyError, ValueError, TypeError):
                     continue
-            self._cache[q.lower()] = (now, results)
             return results
         except Exception as exc:
             logger.warning("Nominatim search failed for %r: %s", q, exc)
             return []
+
+    def search(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
+        q = query.strip()
+        if not q:
+            return []
+        now = time.time()
+        cached = self._cache.get(q.lower())
+        if cached and (now - cached[0]) < GEOCODE_CACHE_TTL_SEC:
+            return cached[1]
+
+        results = self._search_photon(q, limit)
+        if len(results) < limit:
+            seen = {(round(r["lat"], 4), round(r["lon"], 4)) for r in results}
+            for item in self._search_nominatim(q, limit):
+                key = (round(item["lat"], 4), round(item["lon"], 4))
+                if key not in seen:
+                    seen.add(key)
+                    results.append(item)
+                if len(results) >= limit:
+                    break
+
+        if results:
+            self._cache[q.lower()] = (now, results)
+        return results
 
 
 class TripPlanner:
@@ -264,6 +325,68 @@ class TripPlanner:
                         "reason": reason,
                         "bus_ride_min": ride_min,
                     }
+
+        if best is None and alight_target is not None and len(stops_on_shape) >= 2:
+            # Loop wrap-around fallback (e.g. FCSIT seq 24 -> Jaya One via UIA PJ seq 5)
+            is_loop = (
+                haversine_m(
+                    stops_on_shape[0].lat,
+                    stops_on_shape[0].lon,
+                    stops_on_shape[-1].lat,
+                    stops_on_shape[-1].lon,
+                )
+                <= 600.0
+            )
+            if is_loop:
+                shape_total_m = max(stops_on_shape[-1].dist_along_shape_m, 1.0)
+                v_base = (
+                    PEAK_BASE_SPEED_KMH
+                    if is_kl_peak_hour(int(time.time()))
+                    else OFFPEAK_BASE_SPEED_KMH
+                )
+                for board in stops_on_shape:
+                    walk_b = walk_to_board.get(board.stop_id)
+                    if walk_b is None:
+                        continue
+                    walk_b_sec = float(walk_b["base_walk_sec"])
+                    for alight in stops_on_shape:
+                        if alight.stop_id != alight_target["stop_id"] or alight.stop_id == board.stop_id:
+                            continue
+                        wrap_d = max(0.0, shape_total_m - board.dist_along_shape_m) + max(
+                            0.0, alight.dist_along_shape_m
+                        )
+                        n_stops = sum(
+                            1
+                            for s in stops_on_shape
+                            if s.dist_along_shape_m > board.dist_along_shape_m
+                            or s.dist_along_shape_m < alight.dist_along_shape_m
+                        )
+                        ride_sec = wrap_d / (v_base / 3.6) + n_stops * DWELL_TIME_PER_STOP_SEC
+                        walk_a_sec = 0.0
+                        walk_a = None
+                        if alight_target["lat"] is not None and alight_target["lon"] is not None:
+                            walk_a = walk_from_alight.get(alight.stop_id)
+                            if walk_a is not None:
+                                walk_a_sec = float(walk_a["base_walk_sec"])
+                        total = walk_b_sec + ride_sec + walk_a_sec
+                        if best is None or total < best["total_trip_sec"]:
+                            ride_min = max(1, round(ride_sec / 60.0))
+                            reason = (
+                                f"Best stop: {board.stop_name} "
+                                f"({max(1, round(walk_b_sec / 60.0))} min walk) — "
+                                f"loop wrap to {alight.stop_name}"
+                            )
+                            best = {
+                                "boarding_stop": _stop_dict(board, shape_id),
+                                "alighting_stop": _stop_dict(alight, shape_id),
+                                "walk_to_board": walk_b,
+                                "walk_from_alight": walk_a,
+                                "bus_ride_sec": round(ride_sec),
+                                "total_trip_sec": round(total),
+                                "reason": reason,
+                                "bus_ride_min": ride_min,
+                                "is_loop_wrap": True,
+                            }
 
         if best is not None:
             best["shape_id"] = shape_id
@@ -480,7 +603,8 @@ class TripPlanner:
         ts: int,
     ) -> dict[str, Any]:
         bus_arrival_ts = chosen["eta_ts"]
-        optimal_leave_ts = int(bus_arrival_ts - walk_sec - SAFETY_BUFFER_SEC)
+        raw_leave = int(bus_arrival_ts - walk_sec - SAFETY_BUFFER_SEC)
+        optimal_leave_ts = max(ts, raw_leave) if depart_ts >= ts - 60 else raw_leave
         stop_wait_sec = bus_arrival_ts - int(depart_ts + walk_sec)
         result = {
             "match_type": source_label,
@@ -517,7 +641,8 @@ class TripPlanner:
         ts: int,
         source_label: str,
     ) -> dict[str, Any]:
-        optimal_leave_ts = int(dep_ts - walk_sec - SAFETY_BUFFER_SEC)
+        raw_leave = int(dep_ts - walk_sec - SAFETY_BUFFER_SEC)
+        optimal_leave_ts = max(ts, raw_leave) if depart_ts >= ts - 60 else raw_leave
         stop_wait_sec = dep_ts - int(depart_ts + walk_sec)
         result = {
             "match_type": source_label,
@@ -752,7 +877,11 @@ class TripPlanner:
     ) -> dict[str, Any] | None:
         """Outbound last-bus: final scheduled departure at the boarding stop tonight."""
         board = best["boarding_stop"]
-        alight_id = best.get("alighting_stop", {}).get("stop_id") if best.get("alighting_stop") else None
+        alight_id = (
+            None
+            if best.get("is_loop_wrap")
+            else (best.get("alighting_stop", {}).get("stop_id") if best.get("alighting_stop") else None)
+        )
         lb = self.gtfs.get_last_bus_by_seq(
             route_id,
             int(board["stop_sequence"]),
@@ -855,9 +984,17 @@ class TripPlanner:
     def _stops_between(
         self, shape_id: str, boarding: dict[str, Any], alighting: dict[str, Any]
     ) -> int:
+        stops = self.gtfs.shape_stops.get(shape_id, [])
+        if alighting["dist_along_shape_m"] < boarding["dist_along_shape_m"]:
+            return sum(
+                1
+                for s in stops
+                if s.dist_along_shape_m > boarding["dist_along_shape_m"]
+                or s.dist_along_shape_m < alighting["dist_along_shape_m"]
+            )
         return sum(
             1
-            for s in self.gtfs.shape_stops.get(shape_id, [])
+            for s in stops
             if boarding["dist_along_shape_m"] < s.dist_along_shape_m < alighting["dist_along_shape_m"]
         )
 

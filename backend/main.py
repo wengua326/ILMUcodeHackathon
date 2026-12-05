@@ -517,8 +517,16 @@ def api_schedule_parse_and_plan(payload: ScheduleParseRequest) -> dict[str, Any]
     # (if Leg 1 wrapped to tomorrow, Leg 2's "5pm" means tomorrow, not today).
     prev_leg_floor_ts = 0
     for leg in parsed.get("legs", []):
-        # honor an explicit route hint per leg
-        leg_route = _resolve_route_id(route_id, leg.get("route_hint"))
+        # honor an explicit route hint per leg; otherwise auto-pick closer of T815/T789
+        if not leg.get("route_hint") and route_id in ("30000016", "T7890"):
+            leg_route = ai_scheduler.pick_best_route(
+                ["30000016", "T7890"],
+                leg.get("destination_query") or "",
+                origin,
+                default_route_id=route_id,
+            )
+        else:
+            leg_route = _resolve_route_id(route_id, leg.get("route_hint"))
         result = ai_scheduler.plan_leg(
             leg_route,
             leg,
@@ -535,7 +543,7 @@ def api_schedule_parse_and_plan(payload: ScheduleParseRequest) -> dict[str, Any]
         route_info = gtfs_store.routes.get(leg_route, {})
         result["route_id"] = leg_route
         result["route_short_name"] = route_info.get("route_short_name", leg_route)
-        result["alighting_stop_name"] = result["destination"]["name"]
+        result["alighting_stop_name"] = result.get("alighting_stop_name") or result["destination"]["name"]
         planned.append(result)
 
         if payload.save:
@@ -553,7 +561,7 @@ def api_schedule_parse_and_plan(payload: ScheduleParseRequest) -> dict[str, Any]
                     "dest_name": result["destination"]["name"],
                     "boarding_stop_id": result["boarding_stop_id"],
                     "boarding_stop_name": result["boarding_stop_name"],
-                    "alighting_stop_name": result["destination"]["name"],
+                    "alighting_stop_name": result["alighting_stop_name"],
                     "target_time_myt": result["target_time_myt"],
                     "time_type": result["time_type"],
                     "recommended_leave_ts": result["recommended_leave_ts"],

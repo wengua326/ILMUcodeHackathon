@@ -69,6 +69,8 @@ def test_parse_bm_malam_and_tengah_hari():
     assert local_parse_prompt("balik kk10 kul 8 malam")["legs"][0]["target_time"] == "20:00"
     assert local_parse_prompt("pergi phileo 12 tengah hari")["legs"][0]["target_time"] == "12:00"
     assert local_parse_prompt("pergi phileo 5 petang")["legs"][0]["target_time"] == "17:00"
+    assert local_parse_prompt("go perpustakaan 530pm")["legs"][0]["target_time"] == "17:30"
+    assert local_parse_prompt("go phileo 1030am")["legs"][0]["target_time"] == "10:30"
 
 
 # ---------------------------------------------------------------------------
@@ -315,3 +317,92 @@ def test_api_schedule_list_empty_honest(client: TestClient):
     lst = client.get("/api/schedule?user_id=web-commuter")
     assert lst.status_code == 200
     assert lst.json()["trips"] == []
+
+
+def test_resolve_um_central_on_t815_and_t789(store: GTFSStaticStore, scheduler: AIScheduler):
+    from backend.ai_scheduler import resolve_place
+
+    for rid in ("30000016", "T7890"):
+        route_stops = [
+            {"stop_id": s.stop_id, "stop_name": s.stop_name, "lat": s.lat, "lon": s.lon}
+            for shid in store.route_shapes.get(rid, [])
+            for s in store.shape_stops.get(shid, [])
+        ]
+        for query in ("um central", "UM Central", "Universiti Malaya Central"):
+            resolved = resolve_place(query, route_stops, scheduler.planner)
+            assert resolved is not None
+            assert "UM Central" in resolved["name"]
+            assert abs(resolved["lat"] - 3.1209) < 0.002
+            assert abs(resolved["lon"] - 101.6538) < 0.002
+
+
+def test_asap_never_recommends_past_leave_time_or_uncatchable_bus(scheduler: AIScheduler):
+    now = int(datetime(2026, 12, 7, 18, 48, tzinfo=MYT).timestamp())
+    leg = {
+        "label": "Outbound",
+        "destination_query": "perpustakaan um",
+        "target_time": None,
+        "time_type": "depart_around",
+        "route_hint": None,
+    }
+    origin = {"lat": 3.1282, "lon": 101.6512, "name": "FCSIT"}
+
+    # Force a live bus arriving in 120s when walking to the stop takes ~240s
+    with patch.object(
+        scheduler,
+        "_live_bus_for",
+        side_effect=lambda *args, **kwargs: (
+            None
+            if kwargs.get("min_eta_sec", 0) > 120
+            else {"license_plate": "TEST123", "eta_ts": now + 120}
+        ),
+    ):
+        result = scheduler.plan_leg("30000016", leg, origin, now_ts=now)
+
+    assert "error" not in result
+    assert result["recommended_leave_ts"] >= now
+    assert result["bus_departure_ts"] >= now + result["walk_sec"]
+    assert result["bus_departure_ts"] > result["recommended_leave_ts"]
+
+
+def test_any_location_geocodes_and_picks_nearest_stop_and_route(
+    store: GTFSStaticStore, scheduler: AIScheduler
+):
+    from backend.ai_scheduler import resolve_place
+
+    now = int(datetime(2026, 12, 7, 10, 0, tzinfo=MYT).timestamp())
+    t815_stops = [
+        {"stop_id": s.stop_id, "stop_name": s.stop_name, "lat": s.lat, "lon": s.lon}
+        for shid in store.route_shapes.get("30000016", [])
+        for s in store.shape_stops.get(shid, [])
+    ]
+
+    # Arbitrary KL/PJ location resolved via geocoder -> picks nearest T815 stop + walk
+    with patch.object(
+        scheduler.planner,
+        "geocode",
+        return_value=[{"name": "Jaya One, Section 13", "lat": 3.1171, "lon": 101.6350}],
+    ):
+        dest = resolve_place("Jaya One", t815_stops, scheduler.planner)
+        assert dest is not None and "Jaya One" in dest["name"]
+
+        leg = {
+            "label": "Outbound",
+            "destination_query": "Jaya One",
+            "target_time": None,
+            "time_type": "depart_around",
+            "route_hint": None,
+        }
+        origin = {"lat": 3.1282, "lon": 101.6512, "name": "FCSIT"}
+        plan = scheduler.plan_leg("30000016", leg, origin, now_ts=now)
+
+    assert "error" not in plan
+    assert plan["alighting_stop_name"]
+    assert plan["alight_walk_m"] > 0
+
+    # Auto-route selection: Pantai Hillpark is directly on T789, >1.5 km from T815
+    origin_um = {"lat": 3.1211, "lon": 101.6536, "name": "Perpustakaan UM"}
+    chosen_route = scheduler.pick_best_route(
+        ["30000016", "T7890"], "pantai hillpark", origin_um, default_route_id="30000016"
+    )
+    assert chosen_route == "T7890"

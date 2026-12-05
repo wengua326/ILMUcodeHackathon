@@ -43,9 +43,51 @@ PLACE_ALIASES: dict[str, str] = {
     "kk13": "KOLEJ KEDIAMAN KESEPULUH",
     "phileo": "MRT PHILEO DAMANSARA PINTU A",
     "mrt phileo": "MRT PHILEO DAMANSARA PINTU A",
-    "um central": "UM Central",
+    "lrt universiti": "KL1440 LRT UNIVERSITI (TIMUR)",
+    "pantai hillpark": "CENTRIO PANTAI HILLPARK",
+    "kl gateway": "KL1397 FLAT PKNS KERINCHI/KL GATEWAY",
+    "dtc": "DEWAN TUNKU CANSELOR",
+    "dewan tunku canselor": "DEWAN TUNKU CANSELOR",
+    "pasum": "PUSAT ASASI SAINS",
     "engineering": "FAKULTI KEJURUTERAAN",
     "fk": "FAKULTI KEJURUTERAAN",
+}
+
+# Coordinate-backed UM & Klang Valley landmarks (never rely on flaky external geocode)
+KNOWN_LANDMARKS: dict[str, dict[str, Any]] = {
+    "universiti malaya central": {"name": "UM Central", "lat": 3.1209, "lon": 101.6538},
+    "um central": {"name": "UM Central", "lat": 3.1209, "lon": 101.6538},
+    "um sentral": {"name": "UM Central", "lat": 3.1209, "lon": 101.6538},
+    "dewan tunku canselor": {"name": "Dewan Tunku Canselor (DTC)", "lat": 3.1219, "lon": 101.6572},
+    "dtc": {"name": "Dewan Tunku Canselor (DTC)", "lat": 3.1219, "lon": 101.6572},
+    "chancellery": {"name": "Bangunan Canseleri UM", "lat": 3.1214, "lon": 101.6552},
+    "canseleri": {"name": "Bangunan Canseleri UM", "lat": 3.1214, "lon": 101.6552},
+    "perpustakaan um": {"name": "Perpustakaan UM", "lat": 3.1211, "lon": 101.6536},
+    "um library": {"name": "Perpustakaan UM", "lat": 3.1211, "lon": 101.6536},
+    "pusat sukan": {"name": "Pusat Sukan UM", "lat": 3.1247, "lon": 101.6519},
+    "ppum": {"name": "PPUM / UMMC", "lat": 3.1128, "lon": 101.6534},
+    "ummc": {"name": "PPUM / UMMC", "lat": 3.1128, "lon": 101.6534},
+    "lrt universiti": {"name": "LRT Universiti", "lat": 3.1140, "lon": 101.6622},
+    "kl gateway": {"name": "KL Gateway Mall", "lat": 3.1133, "lon": 101.6625},
+    "pantai hillpark": {"name": "Centrio Pantai Hillpark", "lat": 3.1083, "lon": 101.6657},
+    "mrt phileo": {"name": "MRT Phileo Damansara", "lat": 3.1284, "lon": 101.6427},
+    "phileo damansara": {"name": "MRT Phileo Damansara", "lat": 3.1284, "lon": 101.6427},
+    "eastin": {"name": "Eastin Hotel", "lat": 3.1283, "lon": 101.6429},
+    "mahsa": {"name": "MAHSA University", "lat": 3.1170, "lon": 101.6498},
+    "tiara damansara": {"name": "Tiara Damansara", "lat": 3.1275, "lon": 101.6390},
+}
+
+_GENERIC_STOP_TOKENS = {
+    "um",
+    "kl",
+    "pj",
+    "jalan",
+    "jln",
+    "universiti",
+    "malaya",
+    "bus",
+    "stop",
+    "stesen",
 }
 
 DEPART_CONNECTORS = re.compile(
@@ -56,8 +98,8 @@ DEPART_CONNECTORS = re.compile(
 # Order matters: BM dayparts and am/pm first — otherwise '4.30 petang' matches
 # the bare 24h pattern as 04:30. The 24h form requires a 2-digit hour >= 10.
 TIME_PATTERNS: list[tuple[re.Pattern, str]] = [
-    # 10am / 5pm / 8.30am / 4.30pm
-    (re.compile(r"\b(\d{1,2})(?:[.:](\d{2}))?\s*(am|pm)\b", re.IGNORECASE), "ampm"),
+    # 10am / 5pm / 8.30am / 4.30pm / 530pm / 1030am
+    (re.compile(r"\b(\d{1,2})(?:[.:]?(\d{2}))?\s*(am|pm)\b", re.IGNORECASE), "ampm"),
     # kul 10 pagi / 5 petang / 8 malam / 12 tengah hari / 9 pagi
     (
         re.compile(
@@ -311,20 +353,29 @@ def resolve_place(
                 name = (s.get("stop_name") or s.get("name") or "").lower()
                 if target_lower in name or name in target_lower:
                     return _stop_to_place(s)
-            # target not on this route: fall through to fuzzy/geocode
+            # target not on this route: fall through to known landmarks/fuzzy/geocode
             break
 
-    # 2. Fuzzy token match against route stops
+    # 1b. Known UM / Klang Valley landmarks with verified coordinates (longest key first)
+    for key in sorted(KNOWN_LANDMARKS, key=len, reverse=True):
+        if key in q or q in key:
+            lm = KNOWN_LANDMARKS[key]
+            return {"lat": lm["lat"], "lon": lm["lon"], "name": lm["name"], "stop_id": None}
+
+    # 2. Fuzzy token match against route stops (require distinctive token overlap)
+    distinctive_q = q_tokens - _GENERIC_STOP_TOKENS
     best = None
     best_score = 0
     for s in route_stops:
         name = (s.get("stop_name") or s.get("name") or "").lower()
         tokens = _tokenize(name)
-        overlap = len(q_tokens & tokens)
-        if overlap > best_score:
-            best_score = overlap
+        dist_overlap = len(distinctive_q & tokens)
+        total_overlap = len(q_tokens & tokens)
+        score = dist_overlap * 10 + total_overlap
+        if dist_overlap > 0 and score > best_score:
+            best_score = score
             best = s
-    if best and best_score >= 1:
+    if best and best_score >= 10:
         return _stop_to_place(best)
 
     # 3. Nominatim geocode (KL/PJ bounded)
@@ -452,12 +503,17 @@ class AIScheduler:
         board_seq = int(board["stop_sequence"])
         deps_all = self._scheduled_deps(route_id, board_seq, board["stop_id"], service_ids)
 
+        # Never pick a bus that arrives before the user can physically walk to the stop
+        earliest_catchable_ts = now_ts + int(walk_sec)
+
         if time_type == "arrive_by":
-            # Back-solve: find the LATEST bus whose arrival at destination <= target
+            # Back-solve: find the LATEST catchable bus whose arrival at destination <= target
             chosen_dep_ts = None
             next_bus_ts = None
             for dep_sec in deps_all:
                 dep_ts = depart_midnight + dep_sec
+                if dep_ts < earliest_catchable_ts:
+                    continue
                 arrival_ts = dep_ts + ride_sec + alight_walk_sec
                 if arrival_ts <= target_ts:
                     chosen_dep_ts = dep_ts  # keep extending (deps sorted ascending)
@@ -465,10 +521,11 @@ class AIScheduler:
                     next_bus_ts = dep_ts
                     break
             if chosen_dep_ts is None and deps_all:
-                # no bus arrives in time: earliest after target
+                # no catchable bus arrives in time: earliest catchable departure
+                floor_ts = max(target_ts, earliest_catchable_ts)
                 for dep_sec in deps_all:
                     dep_ts = depart_midnight + dep_sec
-                    if dep_ts >= target_ts:
+                    if dep_ts >= floor_ts:
                         chosen_dep_ts = dep_ts
                         break
                 if chosen_dep_ts is not None:
@@ -476,9 +533,9 @@ class AIScheduler:
                     if idx + 1 < len(deps_all):
                         next_bus_ts = depart_midnight + deps_all[idx + 1]
         else:
-            # depart_around: window [target - 15 min, target + 60 min]
-            window_start = target_ts - 15 * 60
-            window_end = target_ts + 60 * 60
+            # depart_around: window [max(target - 15 min, earliest_catchable), ...]
+            window_start = max(target_ts - 15 * 60, earliest_catchable_ts)
+            window_end = max(target_ts + 60 * 60, window_start + 60 * 60)
             chosen_dep_ts = None
             next_bus_ts = None
             for dep_sec in deps_all:
@@ -493,7 +550,7 @@ class AIScheduler:
                     next_bus_ts = dep_ts
                     break
             if chosen_dep_ts is None and deps_all:
-                # fall back: first departure after the window start
+                # fall back: first catchable departure after the window start
                 for dep_sec in deps_all:
                     dep_ts = depart_midnight + dep_sec
                     if dep_ts >= window_start:
@@ -504,12 +561,14 @@ class AIScheduler:
                     if idx + 1 < len(deps_all):
                         next_bus_ts = depart_midnight + deps_all[idx + 1]
 
-        # Live re-evaluation if within 45 min
+        # Live re-evaluation if within 45 min — skip buses arriving before walk_sec
         match_type = "Scheduled · Rapid KL Timetable"
         bus_plate = None
         live_ts = None
         if chosen_dep_ts is not None and abs(chosen_dep_ts - now_ts) <= 45 * 60:
-            live = self._live_bus_for(route_id, best, now_ts, weather_info)
+            live = self._live_bus_for(
+                route_id, best, now_ts, weather_info, min_eta_sec=max(15.0, walk_sec)
+            )
             if live:
                 match_type = "Live GPS"
                 bus_plate = live["license_plate"]
@@ -519,7 +578,20 @@ class AIScheduler:
         if bus_ts is None:
             return {"error": "No scheduled departures found at the boarding stop today"}
 
-        recommended_leave_ts = int(bus_ts - walk_sec - 300)  # walk + 5 min safety
+        # Ensure next_bus_ts is strictly after the selected bus_ts
+        if next_bus_ts is not None and next_bus_ts <= bus_ts:
+            next_bus_ts = None
+            for dep_sec in deps_all:
+                dep_ts = depart_midnight + dep_sec
+                if dep_ts > bus_ts + 60:
+                    next_bus_ts = dep_ts
+                    break
+
+        # Walk + 5 min safety buffer, clamped so Leave-By is NEVER in the past
+        raw_leave_ts = int(bus_ts - walk_sec - 300)
+        recommended_leave_ts = (
+            min(bus_ts - 1, max(now_ts, raw_leave_ts)) if bus_ts > now_ts else now_ts
+        )
         gap_to_next_min = None
         gap_warning = None
         if next_bus_ts is not None:
@@ -548,6 +620,16 @@ class AIScheduler:
             "boarding_stop_name": board["stop_name"],
             "boarding_lat": board["lat"],
             "boarding_lon": board["lon"],
+            "alighting_stop_id": (
+                best["alighting_stop"]["stop_id"] if best.get("alighting_stop") else None
+            ),
+            "alighting_stop_name": (
+                best["alighting_stop"]["stop_name"] if best.get("alighting_stop") else dest["name"]
+            ),
+            "alight_walk_min": round(alight_walk_sec / 60.0) if best.get("walk_from_alight") else 0,
+            "alight_walk_m": (
+                round(best["walk_from_alight"]["distance_m"]) if best.get("walk_from_alight") else 0
+            ),
             "target_time_myt": target_time,
             "time_type": time_type,
             "recommended_leave_ts": recommended_leave_ts,
@@ -563,6 +645,53 @@ class AIScheduler:
             "ride_sec": round(ride_sec),
             "walk_sec": round(walk_sec),
         }
+
+    def pick_best_route(
+        self,
+        candidate_route_ids: list[str],
+        dest_query: str,
+        origin: dict[str, Any],
+        default_route_id: str,
+    ) -> str:
+        """Choose the route whose stops come closest to the destination & origin."""
+        if not dest_query or not candidate_route_ids:
+            return default_route_id
+
+        combined_stops: list[dict[str, Any]] = []
+        route_stops_map: dict[str, list[dict[str, Any]]] = {}
+        for rid in candidate_route_ids:
+            stops = [
+                {"stop_id": s.stop_id, "stop_name": s.stop_name, "lat": s.lat, "lon": s.lon}
+                for shid in self.gtfs.route_shapes.get(rid, [])
+                for s in self.gtfs.shape_stops.get(shid, [])
+            ]
+            route_stops_map[rid] = stops
+            combined_stops.extend(stops)
+
+        dest = resolve_place(dest_query, combined_stops, self.planner)
+        if dest is None or dest.get("lat") is None or dest.get("lon") is None:
+            return default_route_id
+
+        metrics: dict[str, tuple[float, float, float]] = {}
+        for rid in candidate_route_ids:
+            stops = route_stops_map.get(rid) or []
+            if not stops:
+                continue
+            dest_d = min(haversine_m(dest["lat"], dest["lon"], s["lat"], s["lon"]) for s in stops)
+            origin_d = min(haversine_m(origin["lat"], origin["lon"], s["lat"], s["lon"]) for s in stops)
+            score = dest_d + 0.5 * origin_d
+            metrics[rid] = (score, dest_d, origin_d)
+
+        if default_route_id not in metrics:
+            return min(metrics, key=lambda r: metrics[r][0]) if metrics else default_route_id
+
+        default_dest_d = metrics[default_route_id][1]
+        best_rid = min(metrics, key=lambda r: metrics[r][0])
+        if best_rid != default_route_id:
+            _, best_dest_d, best_origin_d = metrics[best_rid]
+            if (default_dest_d - best_dest_d) >= 200.0 and best_origin_d <= 1500.0:
+                return best_rid
+        return default_route_id
 
     def _scheduled_deps(
         self, route_id: str, stop_sequence: int, stop_id: str, service_ids: list[str]
@@ -588,7 +717,12 @@ class AIScheduler:
         return sorted(out)
 
     def _live_bus_for(
-        self, route_id: str, best: dict[str, Any], now_ts: int, weather_info: dict[str, Any]
+        self,
+        route_id: str,
+        best: dict[str, Any],
+        now_ts: int,
+        weather_info: dict[str, Any],
+        min_eta_sec: float = 15.0,
     ) -> dict[str, Any] | None:
         """Find a live approaching bus for the leg's boarding stop (within 45 min)."""
         from .eta_engine import compute_effective_speed, is_kl_peak_hour
@@ -632,6 +766,8 @@ class AIScheduler:
                 + n_stops * DWELL_TIME_PER_STOP_SEC
                 - ping_age,
             )
+            if eta_sec < min_eta_sec:
+                continue
             candidates.append({"license_plate": v.license_plate, "eta_ts": int(now_ts + eta_sec)})
         candidates.sort(key=lambda c: c["eta_ts"])
         return candidates[0] if candidates else None

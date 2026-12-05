@@ -170,11 +170,18 @@ def test_plan_last_bus_never_warns_outside_45min_window(planner: TripPlanner):
 
 
 def test_api_plan_last_bus_fields():
+    from unittest.mock import patch
+
     from fastapi.testclient import TestClient
 
     from backend.main import app
 
-    with TestClient(app) as client:
+    # Pin the clock to a fixed MYT daytime (10:00) so this test passes at any
+    # real hour of day — 'return_last_bus' is only computed in the evening.
+    monday_1000 = int(datetime(2026, 12, 7, 10, 0, tzinfo=MYT).timestamp())
+    with patch("backend.main._time.time", return_value=monday_1000), patch(
+        "backend.trip_planner.time.time", return_value=monday_1000
+    ), TestClient(app) as client:
         r = client.get(
             "/api/plan",
             params={

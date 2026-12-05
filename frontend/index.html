@@ -2,18 +2,18 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>JomBas — Rapid KL Smart Commute Assistant</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>JomBas — Rapid KL Smart Commute</title>
   <meta
     name="description"
-    content="Proactive Rapid KL commute assistant: live bus tracking, exact leave times, and missed-bus rescue options for T815 and all Rapid KL routes."
+    content="Proactive Rapid KL commute assistant: live bus tracking, exact leave times, AI trip scheduling, and missed-bus rescue."
   />
 
-  <!-- Fonts: Transit signage typography -->
+  <!-- Typography: Clean humanist sans + tabular numerals -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
-    href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Space+Grotesk:wght@600;700&display=swap"
+    href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     rel="stylesheet"
   />
 
@@ -25,78 +25,107 @@
     crossorigin=""
   />
 
-  <link rel="stylesheet" href="/static/styles.css?v=4" />
+  <link rel="stylesheet" href="/static/styles.css?v=6" />
 </head>
 <body>
-  <header class="topbar" role="banner">
-    <div class="topbar-inner">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">JB</span>
-        <span class="brand-name">JomBas</span>
-      </div>
+  <div class="app-viewport">
+    <!-- ====================================================================
+         LEFT / FULL-BLEED STAGE: Live Interactive Map + Floating Glass Chrome
+         ==================================================================== -->
+    <div class="map-stage" aria-label="Live bus map">
+      <!-- Floating Translucent Header Pill -->
+      <header class="floating-topbar" role="banner">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">JB</span>
+          <span class="brand-name">JomBas</span>
+        </div>
 
-      <div class="topbar-controls">
-        <div class="mode-switch" role="group" aria-label="Data mode">
-          <button id="btn-mode-live" class="mode-btn is-active" type="button">
-            Live GPS
+        <div class="topbar-divider" aria-hidden="true"></div>
+
+        <!-- Focused 2-Route Switcher (T815 & T789) -->
+        <div class="route-switcher" role="group" aria-label="Choose route">
+          <button
+            id="btn-route-t815"
+            class="route-switch-btn is-active"
+            type="button"
+            data-route-id="30000016"
+            title="T815 · MRT Phileo Damansara ⇄ Universiti Malaya"
+          >
+            <span class="route-live-dot is-hidden" id="dot-route-30000016" aria-hidden="true"></span>
+            <span>T815</span>
           </button>
-          <button id="btn-mode-replay" class="mode-btn" type="button">
-            Peak Replay
+          <button
+            id="btn-route-t789"
+            class="route-switch-btn"
+            type="button"
+            data-route-id="T7890"
+            title="T789 · LRT Universiti ⇄ Universiti Malaya via Pantai Hillpark"
+          >
+            <span class="route-live-dot is-hidden" id="dot-route-T7890" aria-hidden="true"></span>
+            <span>T789</span>
           </button>
         </div>
 
-        <button
-          id="btn-toggle-rain"
-          class="utility-btn"
-          type="button"
-          title="Simulate KL heavy rain impact on bus & walking ETAs"
-        >
-          <span aria-hidden="true">🌧</span>
-          <span>Test Rain</span>
+        <!-- Impact Report Trigger -->
+        <button id="btn-impact" class="glass-pill-btn" type="button" title="Commute impact report">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 20h16M7 16v-5M12 16V7M17 16v-3" />
+          </svg>
+          <span class="hide-xs">Impact</span>
         </button>
 
-        <button id="btn-impact" class="utility-btn" type="button" title="Commute impact report">
-          <span aria-hidden="true">📊</span>
-          <span>Impact</span>
-        </button>
-
-        <!-- Upper-right unified route selector -->
-        <div class="route-picker-wrap">
-          <button id="btn-route-picker" class="route-picker-btn" type="button" aria-haspopup="true" aria-expanded="false">
-            <span aria-hidden="true">🚌</span>
-            <span id="route-picker-label">T815</span>
-            <span aria-hidden="true">▾</span>
+        <!-- Demo & Simulation Controls Popover (Replay + Rain Test) -->
+        <div class="popover-anchor demo-menu-wrap">
+          <button
+            id="btn-demo-menu"
+            class="glass-pill-btn demo-trigger-btn"
+            type="button"
+            aria-haspopup="true"
+            aria-expanded="false"
+            title="Simulation & demo controls"
+          >
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4" />
+            </svg>
+            <span id="demo-menu-label" class="hide-xs">Demo</span>
+            <span id="demo-active-dot" class="active-dot is-hidden" aria-hidden="true"></span>
           </button>
-          <div id="route-popover" class="route-popover is-hidden" role="menu" aria-label="Choose route">
-            <input
-              id="route-search"
-              type="search"
-              placeholder="Search route e.g. T815, T789, 783, Phileo…"
-              autocomplete="off"
-            />
-            <label class="route-live-filter">
-              <input id="chk-live-only" type="checkbox" />
-              <span>Live now</span>
-            </label>
-            <div id="route-list" class="route-list" role="listbox"></div>
+
+          <div id="demo-popover" class="glass-popover demo-popover is-hidden" role="menu" aria-label="Simulation controls">
+            <div class="popover-section-label">Data source</div>
+            <div class="segmented-control" role="group" aria-label="Data mode">
+              <button id="btn-mode-live" class="seg-btn is-active" type="button">Live GPS</button>
+              <button id="btn-mode-replay" class="seg-btn" type="button">Peak Replay</button>
+            </div>
+
+            <div class="popover-divider"></div>
+
+            <button
+              id="btn-toggle-rain"
+              class="popover-toggle-row"
+              type="button"
+              title="Simulate KL heavy rain impact on bus and walking ETAs"
+            >
+              <span class="popover-toggle-left">
+                <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 14.9A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.24M8 19v2M12 19v2M16 19v2" />
+                </svg>
+                <span>Simulate heavy rain</span>
+              </span>
+              <span id="rain-switch-pill" class="switch-pill" aria-hidden="true"></span>
+            </button>
           </div>
         </div>
-      </div>
-    </div>
-  </header>
+      </header>
 
-  <!-- Explicit Replay Mode Banner (hidden in live mode) -->
-  <div id="replay-bar" class="replay-bar is-hidden" role="region" aria-label="Recorded replay controls">
-    <div class="replay-bar-inner">
-      <div class="replay-badge-group">
-        <span class="replay-tag">RECORDED REPLAY MODE</span>
-        <span class="replay-note">
-          Playing peak-hour bus movement along real Rapid KL GTFS geometry
-        </span>
-      </div>
-      <div class="replay-controls">
-        <button id="btn-replay-play" class="replay-ctrl-btn" type="button">
-          ⏸ Pause
+      <!-- Live Leaflet Map Canvas -->
+      <div id="map" class="map-canvas" role="application" aria-label="Interactive Rapid KL bus route map"></div>
+
+      <!-- Floating Replay Scrubber (only visible in Replay Mode) -->
+      <div id="replay-bar" class="floating-replay is-hidden" role="region" aria-label="Recorded replay controls">
+        <span class="replay-pill-badge">Replay</span>
+        <button id="btn-replay-play" class="replay-icon-btn" type="button" aria-label="Pause or play replay">
+          Pause
         </button>
         <input
           id="replay-scrubber"
@@ -106,173 +135,360 @@
           value="0"
           aria-label="Replay timeline"
         />
-        <span id="replay-tick-label" class="mono-label">T+0m 00s</span>
+        <span id="replay-tick-label" class="mono-num">T+0m 00s</span>
+      </div>
+
+      <!-- Floating Bottom-Left Status & Legend -->
+      <div class="map-bottom-left">
+        <div class="map-status-pill">
+          <span id="map-live-dot" class="pulse-dot" aria-hidden="true"></span>
+          <span id="user-coord-hint" class="status-hint">Click map to set start point</span>
+        </div>
+        <div class="map-legend-pill" aria-label="Map legend">
+          <span class="legend-item"><i class="dot dot-bus"></i>Bus</span>
+          <span class="legend-item"><i class="dot dot-stop"></i>Stop</span>
+          <span class="legend-item"><i class="dot dot-user"></i>You</span>
+          <span class="legend-item"><i class="dot dot-dest"></i>Dest</span>
+        </div>
+      </div>
+
+      <!-- Floating Bottom-Right Map Controls -->
+      <div class="map-fab-stack">
+        <button id="btn-gps-locate" class="map-fab-btn" type="button" title="Use my GPS location">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+            <circle cx="12" cy="12" r="7" />
+          </svg>
+          <span id="gps-btn-label" class="hide-xs">GPS</span>
+        </button>
+        <button id="btn-recenter" class="map-fab-btn" type="button" title="Fit route & markers">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" />
+          </svg>
+          <span class="hide-xs">Fit</span>
+        </button>
       </div>
     </div>
-  </div>
 
-  <main class="app-shell">
-    <!-- 1. MAP — hero visual, top-center -->
-    <section class="map-panel" aria-label="Live bus map">
-      <div class="map-toolbar">
-        <div class="map-legend">
-          <span class="legend-item"><i class="dot dot-bus"></i> Bus</span>
-          <span class="legend-item"><i class="dot dot-stop"></i> Boarding Stop</span>
-          <span class="legend-item"><i class="dot dot-user"></i> You</span>
-          <span class="legend-item"><i class="dot dot-dest"></i> Destination</span>
-        </div>
-        <div class="map-toolbar-actions">
-          <button id="btn-gps-locate" class="map-mini-btn" type="button">
-            📍 Use my GPS
+    <!-- ====================================================================
+         RIGHT PANEL (Desktop) / DRAGGABLE BOTTOM SHEET (Mobile)
+         ==================================================================== -->
+    <aside id="commuter-sheet" class="commuter-sheet" aria-label="Trip planner and live departures">
+      <!-- Mobile 1:1 Drag Handle -->
+      <div id="sheet-grabber" class="sheet-grabber" role="button" tabindex="0" aria-label="Drag panel height">
+        <span class="sheet-handle-bar" aria-hidden="true"></span>
+      </div>
+
+      <!-- Unified AI-First Command Bar (Sticky inside panel) -->
+      <div class="command-zone">
+        <div class="ask-shell" id="ask-shell">
+          <svg class="ico ask-leading-ico" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z" />
+          </svg>
+          <input
+            id="ask-input"
+            type="text"
+            placeholder='Where & when? e.g. "Perpustakaan UM 5:30pm"'
+            autocomplete="off"
+            aria-label="Ask JomBas where and when you want to go"
+          />
+          <button
+            id="btn-toggle-manual"
+            class="ask-icon-btn"
+            type="button"
+            aria-expanded="false"
+            aria-controls="manual-drawer"
+            title="Pick stop or time manually"
+          >
+            <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 6h16M4 12h16M4 18h16" />
+              <circle cx="9" cy="6" r="2" fill="currentColor" />
+              <circle cx="15" cy="12" r="2" fill="currentColor" />
+              <circle cx="11" cy="18" r="2" fill="currentColor" />
+            </svg>
           </button>
-          <button id="btn-recenter" class="map-mini-btn" type="button">
-            Recenter
+          <button id="btn-ask-plan" class="ask-submit-btn" type="button" aria-label="Plan trip">
+            <span id="ask-btn-label">Go</span>
           </button>
         </div>
-      </div>
-      <div id="map" class="map-canvas" role="application" aria-label="Interactive Rapid KL bus route map"></div>
-      <div class="map-footer">
-        <span id="user-coord-hint" class="mono-label">
-          Tip: Click anywhere on the map to set your starting point.
-        </span>
-      </div>
-    </section>
 
-    <!-- 2. TRIP PLANNER & LEAVE SUMMARY -->
-    <section class="trip-card" aria-label="Trip planner and leave summary">
-      <!-- Ask JomBas natural-language scheduler -->
-      <div class="ask-bar">
-        <input
-          id="ask-input"
-          type="text"
-          placeholder='✨ Ask JomBas: e.g. "Go Perpustakaan UM at 10am, back KK8 ~5pm"'
-          autocomplete="off"
-        />
-        <button id="btn-ask-plan" class="ask-btn" type="button">Plan</button>
-      </div>
-
-      <!-- My Planned Trips -->
-      <div id="schedule-panel" class="schedule-panel is-hidden">
-        <div class="schedule-panel-head">
-          <span class="schedule-title">My Planned Trips</span>
+        <!-- Quick prompt chips (calm, 1-tap helpers) -->
+        <div id="quick-chips" class="quick-chips" aria-label="Quick destinations">
+          <button class="quick-chip" type="button" data-prompt="Perpustakaan UM">Perpustakaan UM</button>
+          <button class="quick-chip" type="button" data-prompt="MRT Phileo Damansara">MRT Phileo</button>
+          <button class="quick-chip" type="button" data-prompt="FSKTM">FSKTM</button>
         </div>
-        <div id="schedule-legs"></div>
-      </div>
 
-      <div class="planner-grid">
-        <div class="field-group">
-          <label class="planner-label" for="dest-search">Where are you going?</label>
-          <div class="dest-search-wrap">
-            <input
-              id="dest-search"
-              type="search"
-              placeholder="e.g. MRT Phileo Damansara, Perpustakaan UM…"
-              autocomplete="off"
-            />
-            <button id="btn-clear-dest" class="dest-clear-btn is-hidden" type="button" title="Clear destination">×</button>
-            <div id="dest-results" class="dest-results is-hidden" role="listbox"></div>
+        <!-- Collapsible Manual Refine Drawer (hidden by default for zero clutter) -->
+        <div id="manual-drawer" class="manual-drawer is-hidden">
+          <div class="manual-grid">
+            <div class="field-group">
+              <label class="field-label" for="dest-search">Destination</label>
+              <div class="dest-search-wrap">
+                <input
+                  id="dest-search"
+                  type="search"
+                  placeholder="Stop or landmark…"
+                  autocomplete="off"
+                />
+                <button id="btn-clear-dest" class="dest-clear-btn is-hidden" type="button" title="Clear destination">
+                  <svg class="ico ico-xs" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M18 6 6 18M6 6l12 12" />
+                  </svg>
+                </button>
+                <div id="dest-results" class="dest-results is-hidden" role="listbox"></div>
+              </div>
+            </div>
+
+            <div class="field-group field-time">
+              <label class="field-label" for="depart-time-input">Depart</label>
+              <input id="depart-time-input" type="time" value="08:30" aria-label="Departure time (MYT)" />
+            </div>
           </div>
         </div>
+      </div>
 
-        <div class="field-group">
-          <label class="planner-label" for="depart-time-input">When do you want to go out?</label>
-          <input id="depart-time-input" type="time" value="08:30" aria-label="Departure time (MYT)" />
+      <!-- Scrollable Body inside Commuter Sheet -->
+      <div id="sheet-scroll" class="sheet-scroll">
+        <!-- Proactive Banners (only rendered when triggered) -->
+        <div id="scheduler-alert-slot"></div>
+
+        <div id="bell-banner" class="alert-banner is-bell is-hidden" role="alert">
+          <div class="alert-banner-copy">
+            <strong>Next stop is yours — ring the bus bell</strong>
+            <span id="bell-banner-sub"></span>
+          </div>
+          <button id="btn-got-off" class="banner-action-btn" type="button">I got off</button>
         </div>
-      </div>
 
-      <!-- Clean leave-time readout -->
-      <div class="leave-readout">
-        <div class="leave-row">
-          <span class="leave-key">Time Leave :</span>
-          <span id="leave-time-value" class="leave-value">—</span>
-          <span id="leave-time-badge" class="tag tag-live is-hidden">Live GPS</span>
+        <div id="ride-watch-bar" class="ride-watch-bar is-hidden">
+          <span class="watch-pulse" aria-hidden="true"></span>
+          <span id="ride-watch-text" class="ride-watch-text">Watching stop…</span>
+          <button id="btn-test-bell" class="inline-chip-btn" type="button">Test bell</button>
+          <button id="btn-stop-watch" class="icon-close-btn" type="button" aria-label="Stop watching">
+            <svg class="ico ico-xs" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+          </button>
         </div>
-        <div class="leave-row">
-          <span class="leave-key">Boarding Stop :</span>
-          <span id="boarding-stop-value" class="leave-value">Detecting…</span>
-          <button id="btn-reset-stop" class="reset-stop-link is-hidden" type="button">Reset to auto</button>
+
+        <div id="lastbus-banner" class="alert-banner is-night is-hidden"></div>
+        <div id="return-lastbus-banner" class="alert-banner is-return is-hidden"></div>
+
+        <!-- Unified Leg Switcher (only visible when AI scheduled trips exist) -->
+        <div id="trip-tabs-wrap" class="trip-tabs-wrap is-hidden">
+          <div id="trip-tabs" class="trip-tabs" role="tablist" aria-label="Planned trips"></div>
         </div>
-      </div>
 
-      <!-- Compact itinerary + nudge -->
-      <div id="plan-itinerary" class="plan-itinerary"></div>
-      <div id="plan-nudge" class="plan-nudge is-hidden"></div>
+        <!-- SINGLE SOURCE OF TRUTH: Unified Trip Hero -->
+        <section id="trip-hero" class="trip-hero" aria-label="Leave time and itinerary">
+          <div class="trip-hero-top">
+            <div class="trip-hero-meta">
+              <span id="hero-eyebrow" class="hero-eyebrow">Leave by</span>
+              <span id="hero-route-pill" class="route-badge">T815</span>
+              <span id="leave-time-badge" class="status-tag is-hidden">Live GPS</span>
+            </div>
 
-      <!-- Last-Bus banners (night relevance only) -->
-      <div id="lastbus-banner" class="lastbus-banner is-hidden"></div>
-      <div id="return-lastbus-banner" class="lastbus-banner is-return is-hidden"></div>
+            <!-- Overflow menu for scheduled trip extras (.ics, Test Alert, Delete) -->
+            <div id="trip-more-wrap" class="popover-anchor is-hidden">
+              <button
+                id="btn-trip-more"
+                class="icon-ghost-btn"
+                type="button"
+                aria-haspopup="true"
+                aria-expanded="false"
+                title="Trip options"
+              >
+                <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="5" cy="12" r="1.5" fill="currentColor" />
+                  <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+                  <circle cx="19" cy="12" r="1.5" fill="currentColor" />
+                </svg>
+              </button>
+              <div id="trip-more-popover" class="glass-popover trip-more-popover is-hidden" role="menu">
+                <a id="trip-action-ics" class="popover-menu-item" href="#" download>
+                  <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="18" rx="2" />
+                    <path d="M16 2v4M8 2v4M3 10h18" />
+                  </svg>
+                  <span>Add to Calendar (.ics)</span>
+                </a>
+                <button id="trip-action-test-alert" class="popover-menu-item" type="button">
+                  <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+                  </svg>
+                  <span>Test departure alert</span>
+                </button>
+                <div class="popover-divider"></div>
+                <button id="trip-action-delete" class="popover-menu-item is-danger" type="button">
+                  <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M3 6h18M8 6V4h8v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                  </svg>
+                  <span>Remove planned trip</span>
+                </button>
+              </div>
+            </div>
+          </div>
 
-      <!-- Bell alert banner (fires once per ride) -->
-      <div id="bell-banner" class="bell-banner is-hidden" role="alert">
-        <div class="bell-banner-main">🔔 Next stop is yours — ring the bus bell!</div>
-        <div id="bell-banner-sub" class="bell-banner-sub"></div>
-        <button id="btn-got-off" class="bell-banner-btn" type="button">I got off</button>
-      </div>
+          <div class="hero-time-row">
+            <span id="leave-time-value" class="hero-time">—</span>
+            <span id="hero-time-sub" class="hero-time-sub"></span>
+          </div>
 
-      <!-- Ride-watch live status -->
-      <div id="ride-watch-bar" class="ride-watch-bar is-hidden">
-        <span id="ride-watch-text" class="ride-watch-text">Watching stop…</span>
-        <button id="btn-test-bell" class="ride-watch-test" type="button">Test bell</button>
-        <button id="btn-stop-watch" class="ride-watch-stop" type="button" title="Stop watching">✕</button>
-      </div>
+          <!-- Route & Boarding Summary -->
+          <div class="hero-stops">
+            <div class="hero-stop-line">
+              <span class="stop-key">Board at</span>
+              <span id="boarding-stop-value" class="stop-val">Detecting…</span>
+              <button id="btn-reset-stop" class="link-btn is-hidden" type="button">Reset</button>
+            </div>
+            <div id="hero-dest-row" class="hero-stop-line is-hidden">
+              <span class="stop-key">Heading to</span>
+              <span id="hero-dest-value" class="stop-val"></span>
+              <button id="btn-clear-trip" class="link-btn" type="button">Clear</button>
+            </div>
+          </div>
 
-      <!-- Action row -->
-      <div class="hero-actions">
-        <button id="btn-missed-bus" class="primary-action-btn" type="button">
-          Missed the bus?
-        </button>
-        <button id="btn-ride-watch" class="secondary-action-btn is-hidden" type="button">
-          🔔 On the bus
-        </button>
-        <button id="btn-safe-ride" class="secondary-action-btn" type="button">
-          🛡️ Safe Ride
-        </button>
-        <button id="btn-jump-live" class="secondary-action-btn is-hidden" type="button">
-          ⚡ Jump to active live route
-        </button>
-      </div>
-    </section>
+          <!-- Headway Gap Warning (from AI Scheduler) -->
+          <div id="trip-gap-warning" class="gap-callout is-hidden" role="status">
+            <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m12 3 9.5 17h-19L12 3ZM12 10v4M12 17h.01" />
+            </svg>
+            <span id="trip-gap-text"></span>
+          </div>
 
-    <!-- 3. COMPACT APPROACHING BUSES -->
-    <section class="panel" aria-labelledby="heading-buses">
-      <div class="panel-header">
-        <h2 id="heading-buses" class="panel-title">Approaching Buses</h2>
-        <span id="buses-count-label" class="panel-meta mono-label">0 approaching</span>
+          <!-- Smart Nudge -->
+          <div id="plan-nudge" class="nudge-callout is-hidden"></div>
+
+          <!-- Crisp Vertical Step Timeline -->
+          <div id="plan-itinerary" class="plan-itinerary"></div>
+
+          <!-- Primary Commuter Actions -->
+          <div class="hero-actions">
+            <button id="btn-ride-watch" class="action-btn is-primary is-hidden" type="button">
+              <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+              </svg>
+              <span>On the bus</span>
+            </button>
+            <button id="btn-missed-bus" class="action-btn" type="button">
+              <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2" />
+              </svg>
+              <span>Missed bus?</span>
+            </button>
+            <button id="btn-safe-ride" class="action-btn" type="button">
+              <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+              </svg>
+              <span>Safe Ride</span>
+            </button>
+            <button id="btn-jump-live" class="action-btn is-hidden" type="button">
+              <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z" />
+              </svg>
+              <span>Live route</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Route Frequency & Operating Hours Card -->
+        <section id="freq-card" class="freq-card" aria-label="Route frequency and operating hours">
+          <button
+            id="btn-toggle-freq"
+            class="freq-summary-btn"
+            type="button"
+            aria-expanded="false"
+            aria-controls="freq-details"
+          >
+            <div class="freq-summary-left">
+              <div class="freq-headline">
+                <span id="freq-now-value" class="freq-now-value mono-num">Every 20 min</span>
+                <span id="freq-now-period" class="freq-now-period">Peak 1</span>
+              </div>
+              <div id="freq-hours-line" class="freq-hours-line">T815 · 06:00–23:30 daily</div>
+            </div>
+            <span class="freq-chevron-wrap">
+              <span class="freq-more-label">Schedule</span>
+              <svg class="ico ico-sm freq-chevron" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </span>
+          </button>
+
+          <div id="freq-details" class="freq-details is-hidden">
+            <div id="freq-corridor" class="freq-corridor"></div>
+            <div class="segmented-control freq-day-tabs" role="tablist" aria-label="Day type">
+              <button id="btn-freq-weekday" class="seg-btn is-active" data-day="weekday" type="button">Mon – Fri</button>
+              <button id="btn-freq-weekend" class="seg-btn" data-day="weekend" type="button">Sat, Sun &amp; PH</button>
+            </div>
+            <div id="freq-table" class="freq-table"></div>
+            <div class="freq-source">
+              <span>Source:</span>
+              <a id="freq-source-link" href="https://mypt.miraheze.org/wiki/T815_(MRT_Feeder_Bus_route)" target="_blank" rel="noopener">mypt.miraheze.org</a>
+            </div>
+          </div>
+        </section>
+
+        <!-- Approaching Buses List -->
+        <section class="buses-section" aria-labelledby="heading-buses">
+          <div class="section-head">
+            <h2 id="heading-buses" class="section-title">Approaching buses</h2>
+            <span id="buses-count-label" class="section-meta mono-num">0 approaching</span>
+          </div>
+          <div id="bus-list" class="bus-list">
+            <div class="skeleton-row"></div>
+            <div class="skeleton-row"></div>
+          </div>
+        </section>
+
+        <!-- Minimal Attribution Footer -->
+        <footer class="sheet-footer">
+          <span>Rapid KL GTFS · Open-Meteo · OSRM</span>
+          <span>Zero login</span>
+        </footer>
       </div>
-      <div id="bus-list" class="bus-list">
-        <div class="skeleton-row"></div>
-        <div class="skeleton-row"></div>
-      </div>
-    </section>
-  </main>
+    </aside>
+  </div>
+
+  <!-- ======================================================================
+       MODALS (Missed-Bus Rescue, Safe Ride, Impact Report) & Fake Call
+       ====================================================================== -->
 
   <!-- Missed-Bus Rescue Modal -->
-  <div id="alt-backdrop" class="alt-backdrop is-hidden"></div>
-  <div id="alternatives-modal" class="alternatives-modal is-hidden" role="dialog" aria-modal="true" aria-labelledby="heading-alt">
-    <div class="panel-header">
-      <h2 id="heading-alt" class="panel-title">Missed-Bus Rescue — Compare Your Options</h2>
-      <button id="btn-close-alt" class="alt-close-btn" type="button" title="Close (Esc)">×</button>
+  <div id="alt-backdrop" class="modal-backdrop is-hidden"></div>
+  <div id="alternatives-modal" class="modal-dialog modal-wide is-hidden" role="dialog" aria-modal="true" aria-labelledby="heading-alt">
+    <div class="modal-head">
+      <div>
+        <h2 id="heading-alt" class="modal-title">Missed-Bus Rescue</h2>
+        <p id="alt-context" class="modal-subtitle">Compare practical ways to still make it on time.</p>
+      </div>
+      <button id="btn-close-alt" class="modal-close-btn" type="button" aria-label="Close">
+        <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+      </button>
     </div>
-    <p id="alt-context" class="panel-desc">You just missed a bus. Here are 3 practical ways to still make it:</p>
     <div id="alt-cards" class="alt-cards">
       <div class="skeleton-row"></div>
     </div>
-    <p id="alt-dest-note" class="alt-dest-note is-hidden">
-      Enter a destination above to compare UM Shuttle &amp; Grab estimate.
+    <p id="alt-dest-note" class="modal-note is-hidden">
+      Set a destination to compare UM Shuttle and GrabCar estimates.
     </p>
   </div>
 
   <!-- Safe Ride Modal -->
-  <div id="safe-backdrop" class="alt-backdrop is-hidden"></div>
-  <div id="safe-ride-modal" class="safety-modal is-hidden" role="dialog" aria-modal="true" aria-labelledby="heading-safe">
-    <div class="panel-header">
-      <h2 id="heading-safe" class="panel-title">🛡️ Safe Ride — Night Safety Suite</h2>
-      <button id="btn-close-safe" class="alt-close-btn" type="button" title="Close (Esc)">×</button>
+  <div id="safe-backdrop" class="modal-backdrop is-hidden"></div>
+  <div id="safe-ride-modal" class="modal-dialog is-hidden" role="dialog" aria-modal="true" aria-labelledby="heading-safe">
+    <div class="modal-head">
+      <div>
+        <h2 id="heading-safe" class="modal-title">Safe Ride</h2>
+        <p class="modal-subtitle">Opt-in safety tools. Trusted contact stays only in this browser.</p>
+      </div>
+      <button id="btn-close-safe" class="modal-close-btn" type="button" aria-label="Close">
+        <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+      </button>
     </div>
 
-    <!-- Trusted contact (localStorage only — never sent to backend) -->
     <div class="safe-section">
-      <div class="safe-label">Trusted contact (stored only in this browser)</div>
+      <div class="safe-label">Trusted contact</div>
       <div class="safe-contact-grid">
         <label class="safe-field">
           <span>Name</span>
@@ -285,48 +501,51 @@
       </div>
     </div>
 
-    <!-- Live trip sharing -->
     <div class="safe-section">
-      <div class="safe-label">Share live ride status (link lasts 4 hours)</div>
-      <button id="btn-start-share" class="safe-action is-primary" type="button">Start &amp; Share Ride</button>
-      <div id="share-active-row" class="is-hidden">
-        <button id="btn-copy-link" class="safe-action" type="button">Copy Link</button>
-        <button id="btn-arrived-safe" class="safe-action is-success" type="button">✅ I Arrived Safely</button>
+      <div class="safe-label">Live ride status (4-hour link)</div>
+      <div class="safe-btn-row">
+        <button id="btn-start-share" class="sheet-action is-primary" type="button">Start &amp; Share Ride</button>
+        <div id="share-active-row" class="safe-btn-row is-hidden">
+          <button id="btn-copy-link" class="sheet-action" type="button">Copy Link</button>
+          <button id="btn-arrived-safe" class="sheet-action is-success" type="button">I Arrived Safely</button>
+        </div>
       </div>
     </div>
 
-    <!-- Tool A: Silent SOS -->
     <div class="safe-section">
-      <div class="safe-label">Tool A — Silent SOS (no talking required)</div>
-      <button id="btn-silent-sos" class="safe-action is-sos" type="button">🤫 Silent SOS (WhatsApp)</button>
-      <button id="btn-copy-sos" class="safe-action" type="button">Copy SOS Message</button>
+      <div class="safe-label">Quick discreet tools</div>
+      <div class="safe-btn-row">
+        <button id="btn-silent-sos" class="sheet-action is-sos" type="button">Silent SOS (WhatsApp)</button>
+        <button id="btn-copy-sos" class="sheet-action" type="button">Copy SOS</button>
+        <button id="btn-fake-call" class="sheet-action is-call" type="button">Fake Call (5s)</button>
+      </div>
     </div>
 
-    <!-- Tool B: Fake call -->
     <div class="safe-section">
-      <div class="safe-label">Tool B — Discreet escape</div>
-      <button id="btn-fake-call" class="safe-action is-call" type="button">📞 Fake Call (5s)</button>
-    </div>
-
-    <!-- Tool C: Contextual emergency sheet -->
-    <div class="safe-section">
-      <div class="safe-label">Tool C — Emergency contacts (read the card aloud if needed)</div>
+      <div class="safe-label">Emergency card (read aloud if needed)</div>
       <div id="emergency-readout" class="emergency-readout">
         <div id="er-route" class="er-row"><span class="er-key">Route &amp; Plate</span><span id="er-route-val">—</span></div>
         <div class="er-row"><span class="er-key">Location</span><span id="er-loc-val">—</span></div>
       </div>
-      <a id="dial-999" class="dial-btn is-police" href="tel:999">📞 Call 999 — Malaysia Emergency (MERS Police)</a>
-      <a class="dial-btn" href="tel:0379677070">📞 Call UM Campus Security (03-7967 7070)</a>
-      <a class="dial-btn" href="tel:0378852585">📞 Call Rapid KL Helpline (03-7885 2585)</a>
-      <a id="dial-contact" class="dial-btn is-contact is-hidden" href="#">📞 Call contact</a>
+      <div class="dial-list">
+        <a id="dial-999" class="dial-btn is-police" href="tel:999">Call 999 — Malaysia Emergency (MERS)</a>
+        <a class="dial-btn" href="tel:0379677070">Call UM Campus Security (03-7967 7070)</a>
+        <a class="dial-btn" href="tel:0378852585">Call Rapid KL Helpline (03-7885 2585)</a>
+        <a id="dial-contact" class="dial-btn is-contact is-hidden" href="#">Call contact</a>
+      </div>
     </div>
   </div>
 
-  <!-- Fake call overlay -->
+  <!-- Fake Call Overlay -->
   <div id="fake-call-overlay" class="fake-call-overlay is-hidden">
     <div id="fc-countdown" class="fc-countdown">Incoming call in 5s…</div>
     <div id="fc-incoming" class="fc-incoming is-hidden">
-      <div class="fc-avatar" aria-hidden="true">👤</div>
+      <div class="fc-avatar" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.8">
+          <circle cx="12" cy="8" r="4" />
+          <path d="M4 20c1.6-3.8 4.5-6 8-6s6.4 2.2 8 6" />
+        </svg>
+      </div>
       <div id="fc-caller-name" class="fc-caller-name">Roommate</div>
       <div class="fc-caller-sub">Incoming call · Mobile</div>
       <div class="fc-btn-row">
@@ -335,52 +554,57 @@
       </div>
     </div>
     <div id="fc-active" class="fc-active is-hidden">
-      <div id="fc-timer" class="fc-timer">00:01</div>
+      <div id="fc-timer" class="fc-timer mono-num">00:01</div>
       <div id="fc-script" class="fc-script">Yeah I'm arriving at your stop in 2 minutes, see you there!</div>
-      <div class="fc-icons" aria-hidden="true">🔇 🔊</div>
       <button id="btn-fc-end" class="fc-end" type="button">End call</button>
     </div>
   </div>
 
-  <!-- Impact Modal -->
-  <div id="impact-backdrop" class="alt-backdrop is-hidden"></div>
-  <div id="impact-modal" class="impact-modal is-hidden" role="dialog" aria-modal="true" aria-labelledby="heading-impact">
-    <div class="panel-header">
-      <h2 id="heading-impact" class="panel-title">📊 Commute Impact Report</h2>
-      <button id="btn-close-impact" class="alt-close-btn" type="button" title="Close (Esc)">×</button>
+  <!-- Impact Report Modal -->
+  <div id="impact-backdrop" class="modal-backdrop is-hidden"></div>
+  <div id="impact-modal" class="modal-dialog modal-wide is-hidden" role="dialog" aria-modal="true" aria-labelledby="heading-impact">
+    <div class="modal-head">
+      <div>
+        <h2 id="heading-impact" class="modal-title">Commute Impact</h2>
+        <p class="modal-subtitle">Tracked wait savings, fare savings vs GrabCar, and CO₂ avoided.</p>
+      </div>
+      <button id="btn-close-impact" class="modal-close-btn" type="button" aria-label="Close">
+        <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+      </button>
     </div>
 
-    <div class="impact-tabs" role="tablist">
-      <button class="impact-tab is-active" data-range="day" type="button">Today</button>
-      <button class="impact-tab" data-range="week" type="button">7 Days</button>
-      <button class="impact-tab" data-range="month" type="button">30 Days</button>
-      <button class="impact-tab" data-range="all" type="button">All Time</button>
+    <div class="segmented-control impact-tabs" role="tablist">
+      <button class="seg-btn impact-tab is-active" data-range="day" type="button">Today</button>
+      <button class="seg-btn impact-tab" data-range="week" type="button">7 Days</button>
+      <button class="seg-btn impact-tab" data-range="month" type="button">30 Days</button>
+      <button class="seg-btn impact-tab" data-range="all" type="button">All Time</button>
     </div>
 
     <div class="impact-tiles">
       <div class="impact-tile">
-        <span class="impact-tile-label">Less Waiting</span>
-        <strong id="impact-wait" class="impact-tile-value">0 min</strong>
+        <span class="impact-tile-label">Less waiting</span>
+        <strong id="impact-wait" class="impact-tile-value mono-num">0 min</strong>
         <span id="impact-wait-sub" class="impact-tile-sub">—</span>
       </div>
       <div class="impact-tile">
-        <span class="impact-tile-label">Money Saved vs Grab</span>
-        <strong id="impact-money" class="impact-tile-value">RM 0.00</strong>
+        <span class="impact-tile-label">Saved vs Grab</span>
+        <strong id="impact-money" class="impact-tile-value mono-num">RM 0.00</strong>
         <span class="impact-tile-sub">vs estimated GrabCar</span>
       </div>
       <div class="impact-tile">
-        <span class="impact-tile-label">CO₂ Saved</span>
-        <strong id="impact-co2" class="impact-tile-value">0.00 kg</strong>
+        <span class="impact-tile-label">CO₂ avoided</span>
+        <strong id="impact-co2" class="impact-tile-value mono-num">0.00 kg</strong>
         <span id="impact-co2-sub" class="impact-tile-sub">≈ 0 phone charges</span>
       </div>
     </div>
 
     <div class="impact-actions">
-      <button id="btn-log-trip" class="safe-action is-primary" type="button">+ Log Current Trip</button>
+      <button id="btn-log-trip" class="sheet-action is-primary" type="button">Log Current Trip</button>
       <label class="my50-toggle">
         <input id="chk-my50" type="checkbox" />
         <span>My50 Pass (RM 0)</span>
       </label>
+      <button id="btn-copy-report" class="sheet-action" type="button">Copy Report</button>
     </div>
 
     <div class="impact-recent">
@@ -388,25 +612,13 @@
       <div id="impact-trips"></div>
     </div>
 
-    <div class="impact-footer">
-      <button id="btn-copy-report" class="safe-action" type="button">Copy Report</button>
-      <div class="impact-formula-note">
-        How this is calculated: wait saved = max(0, typical headway/2 − actual wait) ·
-        money saved = max(0, Grab estimate − bus fare) ·
-        CO₂ saved = km × 0.082 (0.171 car − 0.089 bus kg/km)
-      </div>
+    <div class="impact-formula-note">
+      Wait saved = max(0, headway/2 − actual wait) · Money = max(0, Grab est − bus fare) · CO₂ = km × 0.082 kg/km
     </div>
   </div>
 
-  <footer class="footer">
-    <div class="footer-inner">
-      <span>
-        Data: Official <strong>Prasarana / Rapid KL GTFS Static &amp; Realtime</strong> (data.gov.my, CC BY 4.0) ·
-        Weather: <strong>Open-Meteo</strong> · Walk routing: <strong>OSRM</strong>
-      </span>
-      <span class="mono-label">ILMUcode Hackathon · Zero Login Barrier</span>
-    </div>
-  </footer>
+  <!-- Sonner-style Floating Toast Stack -->
+  <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="true"></div>
 
   <!-- Leaflet JS -->
   <script
@@ -414,6 +626,6 @@
     integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
     crossorigin=""
   ></script>
-  <script src="/static/app.js?v=4"></script>
+  <script src="/static/app.js?v=6"></script>
 </body>
 </html>
