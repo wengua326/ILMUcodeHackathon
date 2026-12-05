@@ -1837,3 +1837,134 @@ select:focus {
   font-size: 0.78rem;
   color: var(--ink-secondary, #475569);
 }
+
+/* ==========================================================================
+   Sprint 5: Ring the Bus Bell + Smart Last-Bus banners
+   ========================================================================== */
+/* Bell alert banner — high-contrast amber, fires once per ride */
+.bell-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  border: 2px solid #d97706;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #fff7e6 0%, #ffedd5 100%);
+}
+
+.bell-banner-main {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 1.05rem;
+  color: #92400e;
+}
+
+.bell-banner-sub {
+  font-size: 0.85rem;
+  color: #b45309;
+}
+
+.bell-banner-btn {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 7px 16px;
+  border: none;
+  border-radius: 9px;
+  background: #d97706;
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.bell-banner-btn:hover {
+  background: #b45309;
+}
+
+/* Ride-watch live status bar */
+.ride-watch-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  margin-bottom: 12px;
+  border: 1px solid #a7f3d0;
+  border-radius: 10px;
+  background: #ecfdf5;
+  flex-wrap: wrap;
+}
+
+.ride-watch-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #047857;
+}
+
+.ride-watch-test {
+  border: 1px solid #047857;
+  background: #fff;
+  color: #047857;
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.ride-watch-test:hover {
+  background: #d1fae5;
+}
+
+.ride-watch-stop {
+  border: none;
+  background: none;
+  color: #64748b;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+#btn-ride-watch.is-watching {
+  border-color: #047857;
+  background: #ecfdf5;
+  color: #047857;
+}
+
+/* Last-Bus banners — compact 1-2 lines, night relevance only */
+.lastbus-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 10px;
+  border: 1px solid #1e3a5f;
+  border-radius: 10px;
+  background: #1e293b;
+  color: #e2e8f0;
+  font-size: 0.85rem;
+  flex-wrap: wrap;
+}
+
+.lastbus-banner.is-return {
+  border-color: #475569;
+  background: #334155;
+}
+
+.lastbus-action {
+  border: 1px solid #f59e0b;
+  background: #f59e0b;
+  color: #1e293b;
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.lastbus-action:hover {
+  background: #fbbf24;
+}

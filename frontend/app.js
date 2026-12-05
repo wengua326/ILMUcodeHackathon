@@ -22,6 +22,12 @@
     // Missed-Bus Rescue state
     altModalOpen: false,
     lastAltResponse: null,
+    // Ride watch (bell) state
+    rideWatchActive: false,
+    bellTriggered: false,
+    gpsWatchId: null,
+    wakeLock: null,
+    rideTarget: null, // {lat, lon, name} of alighting stop
     routes: [],
     stops: [],
     lastEtaResponse: null,
@@ -153,6 +159,12 @@
     $("btn-missed-bus").addEventListener("click", () => setAltModal(!state.altModalOpen));
     $("btn-close-alt").addEventListener("click", () => setAltModal(false));
     $("alt-backdrop").addEventListener("click", () => setAltModal(false));
+
+    // Ring the Bus Bell (ride watch)
+    $("btn-ride-watch").addEventListener("click", toggleRideWatch);
+    $("btn-test-bell").addEventListener("click", () => triggerBell(true));
+    $("btn-got-off").addEventListener("click", dismissBell);
+    $("btn-stop-watch").addEventListener("click", () => stopRideWatch(true));
 
     // Reset boarding stop to auto
     $("btn-reset-stop").addEventListener("click", () => {
@@ -318,6 +330,7 @@
       state.lastEtaResponse = data;
       renderEtaResponse(data);
       updateBusMarkers(data);
+      updateReplayRideWatch(data);
       if (planRes) {
         state.lastPlanResponse = planRes;
         renderPlan(planRes);
@@ -437,6 +450,12 @@
 
   function renderDestResults(results, q) {
     const box = $("dest-results");
+    // Guard against a stale async render: if the input changed while the
+    // geocode fetch was in flight, drop these results (a newer render wins).
+    const currentQ = ($("dest-search").value || "").trim();
+    if (currentQ !== q) {
+      return;
+    }
     if (!results.length) {
       hideDestResults();
       return;
@@ -462,6 +481,9 @@
 
   function chooseDestination(r, sourceQuery) {
     state.destination = { ...r, sourceInput: sourceQuery };
+    // New destination = new ride: reset any bell state
+    state.bellTriggered = false;
+    dismissBell();
     $("dest-search").value = r.name;
     $("btn-clear-dest").classList.remove("is-hidden");
     hideDestResults();
@@ -600,6 +622,12 @@
       highlightTargetStopFromPlan(plan);
     }
     drawWalkGeometryFromPlan(plan);
+
+    // Ring-the-bell button visibility + last-bus banners
+    renderRideWatchButton();
+    const routeShort =
+      state.routes.find((r) => r.route_id === plan.route_id)?.route_short_name || "Bus";
+    renderLastBusBanners(plan, routeShort);
   }
 
   function renderBusList(data) {
@@ -1043,6 +1071,198 @@
   }
 
   // ------------------------------------------------------------------------
+  // "Ring the Bus Bell" — near-destination alight alert
+  // ------------------------------------------------------------------------
+  function toggleRideWatch() {
+    if (state.rideWatchActive) {
+      stopRideWatch(true);
+      return;
+    }
+    const alight = state.lastPlanResponse?.alighting_stop;
+    if (!alight) return;
+    state.rideWatchActive = true;
+    state.rideTarget = { lat: alight.lat, lon: alight.lon, name: alight.stop_name };
+
+    // Politely ask for notification permission on first activation
+    if ("Notification" in window && Notification.permission === "default") {
+      Notification.requestPermission().catch(() => {});
+    }
+
+    // Keep the screen awake during the ride (unsupported browsers pass silently)
+    try {
+      navigator.wakeLock?.request("screen").then((lock) => {
+        state.wakeLock = lock;
+      }).catch(() => {});
+    } catch (_) {}
+
+    // Real GPS watch (works even off the bus route)
+    if (navigator.geolocation) {
+      state.gpsWatchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          const d = distanceMeters(
+            pos.coords.latitude, pos.coords.longitude,
+            state.rideTarget.lat, state.rideTarget.lon
+          );
+          updateRideWatchBar(d);
+          if (d <= 400) triggerBell(false, d);
+        },
+        () => {},
+        { enableHighAccuracy: true }
+      );
+    }
+    updateRideWatchBar(null);
+    renderRideWatchButton();
+  }
+
+  function stopRideWatch(clearBell) {
+    state.rideWatchActive = false;
+    state.rideTarget = null;
+    if (state.gpsWatchId !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(state.gpsWatchId);
+      state.gpsWatchId = null;
+    }
+    try {
+      state.wakeLock?.release();
+    } catch (_) {}
+    state.wakeLock = null;
+    $("ride-watch-bar").classList.add("is-hidden");
+    if (clearBell) dismissBell();
+    renderRideWatchButton();
+  }
+
+  function renderRideWatchButton() {
+    const btn = $("btn-ride-watch");
+    const alight = state.lastPlanResponse?.alighting_stop;
+    if (!alight) {
+      btn.classList.add("is-hidden");
+      return;
+    }
+    btn.classList.remove("is-hidden");
+    if (state.rideWatchActive) {
+      btn.textContent = `🟢 Watching stop (${alight.stop_name.split(" ").slice(0, 3).join(" ")})`;
+      btn.classList.add("is-watching");
+    } else {
+      btn.textContent = "🔔 On the bus";
+      btn.classList.remove("is-watching");
+    }
+  }
+
+  function updateRideWatchBar(distM) {
+    if (!state.rideWatchActive || !state.rideTarget) return;
+    $("ride-watch-bar").classList.remove("is-hidden");
+    const dLabel = distM != null ? `${(distM / 1000).toFixed(1)} km` : "…";
+    $("ride-watch-text").textContent = `${dLabel} to ${state.rideTarget.name}`;
+  }
+
+  // Replay-mode: watch the active replay bus's distance to the alighting stop
+  function updateReplayRideWatch(etaData) {
+    if (!state.rideWatchActive || !state.rideTarget || !state.demoMode) return;
+    const bus = (etaData.upcoming_buses || [])[0];
+    if (!bus) return;
+    const vehicles = (etaData.all_route_vehicles || []).find(
+      (v) => v.vehicle_id === bus.vehicle_id
+    );
+    if (!vehicles) return;
+    const d = distanceMeters(
+      vehicles.lat, vehicles.lon, state.rideTarget.lat, state.rideTarget.lon
+    );
+    updateRideWatchBar(d);
+    if (d <= 400) triggerBell(false, d);
+  }
+
+  function triggerBell(isTest, distM) {
+    if (state.bellTriggered && !isTest) return; // once per ride
+    if (!isTest) state.bellTriggered = true;
+    const name = state.rideTarget?.name || "your stop";
+    const dLabel = distM != null ? `~${Math.round(distM)} m away` : "approaching";
+
+    // On-screen banner
+    $("bell-banner-sub").textContent = `Approaching ${name} (${dLabel})`;
+    $("bell-banner").classList.remove("is-hidden");
+
+    // Vibration
+    try {
+      navigator.vibrate?.([250, 120, 250, 120, 400]);
+    } catch (_) {}
+
+    // Two-tone transit chime via Web Audio (880 -> 660 Hz, ~0.4s)
+    playBellChime();
+
+    // Browser notification
+    if ("Notification" in window && Notification.permission === "granted") {
+      try {
+        new Notification("JomBas · Ring the bus bell!", {
+          body: `Next stop is yours: ${name} (${dLabel})`,
+        });
+      } catch (_) {}
+    }
+  }
+
+  function playBellChime() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const tone = (freq, start, dur) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.frequency.value = freq;
+        osc.type = "sine";
+        gain.gain.setValueAtTime(0.001, ctx.currentTime + start);
+        gain.gain.exponentialRampToValueAtTime(0.4, ctx.currentTime + start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + start + dur);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(ctx.currentTime + start);
+        osc.stop(ctx.currentTime + start + dur + 0.05);
+      };
+      tone(880, 0, 0.2); // first tone
+      tone(660, 0.2, 0.2); // second tone
+    } catch (_) {}
+  }
+
+  function dismissBell() {
+    $("bell-banner").classList.add("is-hidden");
+    if (state.rideWatchActive) stopRideWatch(false);
+    state.bellTriggered = false;
+  }
+
+  // ------------------------------------------------------------------------
+  // Last-Bus banners (night relevance only — zero daytime clutter)
+  // ------------------------------------------------------------------------
+  function renderLastBusBanners(plan, routeShortName) {
+    const lb = plan.last_bus;
+    const banner = $("lastbus-banner");
+    const returnBanner = $("return-lastbus-banner");
+
+    if (lb && lb.missed_last_bus) {
+      banner.innerHTML = `
+        <span>🌙 Last ${escapeHtml(routeShortName)} bus (~${lb.last_bus_time_myt}) has ended for tonight</span>
+        <button id="btn-lastbus-grab" class="lastbus-action" type="button">Check Grab / Alternatives</button>
+      `;
+      banner.classList.remove("is-hidden");
+      const grabBtn = $("btn-lastbus-grab");
+      if (grabBtn) grabBtn.addEventListener("click", () => setAltModal(true));
+    } else if (lb && lb.warn_outbound) {
+      banner.innerHTML = `
+        <span>🌙 Last ${escapeHtml(routeShortName)} bus tonight: ~${lb.last_bus_time_myt} MYT ·
+        leave by ${lb.leave_by_myt} (Scheduled)</span>
+      `;
+      banner.classList.remove("is-hidden");
+    } else {
+      banner.classList.add("is-hidden");
+    }
+
+    const rb = plan.return_last_bus;
+    if (rb && rb.available) {
+      returnBanner.innerHTML = `
+        <span>🏠 Last ${escapeHtml(routeShortName)} bus back: ~${rb.last_bus_time_myt} from
+        ${escapeHtml(rb.boarding_stop_name)} (Scheduled)</span>
+      `;
+      returnBanner.classList.remove("is-hidden");
+    } else {
+      returnBanner.classList.add("is-hidden");
+    }
+  }
+
+  // ------------------------------------------------------------------------
   // Interactive actions
   // ------------------------------------------------------------------------
   function setMode(isReplay) {
@@ -1138,6 +1358,18 @@
   // ------------------------------------------------------------------------
   // Utilities
   // ------------------------------------------------------------------------
+  function distanceMeters(lat1, lon1, lat2, lon2) {
+    const R = 6371000;
+    const dLat = ((lat2 - lat1) * Math.PI) / 180;
+    const dLon = ((lon2 - lon1) * Math.PI) / 180;
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos((lat1 * Math.PI) / 180) *
+        Math.cos((lat2 * Math.PI) / 180) *
+        Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
   function escapeHtml(str) {
     return String(str ?? "")
       .replace(/&/g, "&amp;")

@@ -736,6 +736,120 @@ class TripPlanner:
             "arrival_myt": _fmt_hm(arrive_ts) if arrive_ts is not None else None,
             "total_trip_sec": best.get("total_trip_sec"),
             "weather": weather_info,
+            "last_bus": self._last_bus_info(best, route_id, walk_sec, depart_ts, ts),
+            "return_last_bus": self._return_last_bus_info(
+                best, route_id, user_lat, user_lon, dest_stop_id, dest_lat, dest_lon, ts
+            ),
+        }
+
+    def _last_bus_info(
+        self,
+        best: dict[str, Any],
+        route_id: str,
+        walk_sec: float,
+        depart_ts: int,
+        ts: int,
+    ) -> dict[str, Any] | None:
+        """Outbound last-bus: final scheduled departure at the boarding stop tonight."""
+        board = best["boarding_stop"]
+        alight_id = best.get("alighting_stop", {}).get("stop_id") if best.get("alighting_stop") else None
+        lb = self.gtfs.get_last_bus_by_seq(
+            route_id,
+            int(board["stop_sequence"]),
+            board["stop_id"],
+            alighting_stop_id=alight_id,
+            now_ts=ts,
+        )
+        if lb is None:
+            return None
+        dt = datetime.fromtimestamp(depart_ts, tz=MYT)
+        depart_midnight = int(dt.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+        last_bus_ts = depart_midnight + lb["last_bus_sec"]
+        recommended_leave_by_ts = int(last_bus_ts - walk_sec - 300)  # walk + 5 min buffer
+        minutes_until = round((last_bus_ts - depart_ts) / 60.0, 1)
+        missed = (depart_ts + walk_sec + 120) > last_bus_ts
+        is_live = any(
+            v.trip_id == lb["last_trip_id"] for v in self.rt.latest_vehicles
+        ) if self.rt is not None else False
+        return {
+            "last_bus_time_myt": lb["last_bus_time_myt"],
+            "last_bus_sec": lb["last_bus_sec"],
+            "last_trip_id": lb["last_trip_id"],
+            "service_date_myt": lb["service_date_myt"],
+            "last_bus_ts": last_bus_ts,
+            "recommended_leave_by_ts": recommended_leave_by_ts,
+            "leave_by_myt": _fmt_hm(recommended_leave_by_ts),
+            "minutes_until_last_bus": minutes_until,
+            "missed_last_bus": missed,
+            "warn_outbound": missed or (0 <= minutes_until <= 45),
+            "is_live_on_road": is_live,
+            "source": lb["source"],
+        }
+
+    def _return_last_bus_info(
+        self,
+        best: dict[str, Any],
+        route_id: str,
+        user_lat: float,
+        user_lon: float,
+        dest_stop_id: str | None,
+        dest_lat: float | None,
+        dest_lon: float | None,
+        ts: int,
+    ) -> dict[str, Any] | None:
+        """Return-home last-bus: only for evening/night trips (>= 19:00 or < 02:00 MYT)."""
+        dt = datetime.fromtimestamp(ts, tz=MYT)
+        if not (dt.hour >= 19 or dt.hour < 2):
+            return None
+        if not best.get("alighting_stop"):
+            return None
+        # Resolve destination coordinates for the return trip's origin
+        if dest_lat is None or dest_lon is None:
+            if dest_stop_id:
+                info = self.gtfs.stops.get(dest_stop_id)
+                if info:
+                    dest_lat, dest_lon = info["lat"], info["lon"]
+        if dest_lat is None or dest_lon is None:
+            return None
+        # Swap: origin = destination, destination = user's origin
+        try:
+            # For the return, the user's origin acts as a custom destination
+            return_best = self.find_best_plan(
+                route_id,
+                dest_lat,
+                dest_lon,
+                dest_stop_id=None,
+                dest_lat=user_lat,
+                dest_lon=user_lon,
+            )
+        except Exception:
+            return None
+        if not return_best or not return_best.get("boarding_stop"):
+            return None
+        return_board = return_best["boarding_stop"]
+        # Alighting for return trip: stop nearest the user's origin going back
+        return_alight = return_best.get("alighting_stop")
+        lb = self.gtfs.get_last_bus_by_seq(
+            route_id,
+            int(return_board["stop_sequence"]),
+            return_board["stop_id"],
+            alighting_stop_id=return_alight["stop_id"] if return_alight else None,
+            now_ts=ts,
+        )
+        if lb is None:
+            return None
+        return_midnight = int(
+            dt.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        )
+        last_bus_ts = return_midnight + lb["last_bus_sec"]
+        walk_sec = float(return_best["walk_to_board"]["base_walk_sec"])
+        leave_by_ts = int(last_bus_ts - walk_sec - 300)
+        return {
+            "available": True,
+            "boarding_stop_name": return_board["stop_name"],
+            "last_bus_time_myt": lb["last_bus_time_myt"],
+            "leave_by_myt": _fmt_hm(leave_by_ts),
+            "source": lb["source"],
         }
 
     def _stops_between(
