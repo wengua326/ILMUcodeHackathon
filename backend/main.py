@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import secrets
+import time as _time
+from datetime import datetime
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -16,10 +18,12 @@ from pydantic import BaseModel, Field
 
 from .bot import JomBasTelegramBot
 from .alternatives import AlternativesEngine
+from .ai_scheduler import AIScheduler, parse_prompt
 from .config import (
     COMMUTE_PRESETS,
     ENABLE_TELEGRAM_BOT,
     GTFS_CATEGORY,
+    MYT as _MYT,
     REPO_ROOT,
     TELEGRAM_BOT_TOKEN,
 )
@@ -64,6 +68,12 @@ alternatives_engine = AlternativesEngine(
     rt=rt_client,
     planner=trip_planner,
     walking=walking_service,
+    weather=weather_service,
+)
+ai_scheduler = AIScheduler(
+    gtfs=gtfs_store,
+    rt=rt_client,
+    planner=trip_planner,
     weather=weather_service,
 )
 # Telegram bot is dormant by default (ENABLE_TELEGRAM_BOT=false); code kept for
@@ -166,6 +176,15 @@ class SafeRidePatchRequest(BaseModel):
     status: str | None = Field(default=None, pattern="^(arrived_safe|ended)$")
     last_lat: float | None = Field(default=None, ge=-90, le=90)
     last_lon: float | None = Field(default=None, ge=-180, le=180)
+
+
+class ScheduleParseRequest(BaseModel):
+    prompt: str = Field(min_length=3, max_length=400)
+    route_id: str = Field(default="30000016", max_length=32)
+    user_lat: float = Field(ge=-90, le=90)
+    user_lon: float = Field(ge=-180, le=180)
+    save: bool = True
+    simulate_rain: bool = False
 
 
 @app.get("/api/health")
@@ -465,3 +484,205 @@ def serve_safe_ride(token: str):
     if not safe_path.exists():
         return {"message": "Safe ride page not built yet."}
     return FileResponse(str(safe_path))
+
+
+# ---------------------------------------------------------------------------
+# AI scheduler: natural-language parse-and-plan, persistence, .ics alarms
+# ---------------------------------------------------------------------------
+def _resolve_route_id(route_id: str, route_hint: str | None) -> str:
+    """Prefer the explicitly selected route; honor a prompt's route hint if valid."""
+    if route_hint:
+        hint_matches = [
+            rid
+            for rid, r in gtfs_store.routes.items()
+            if r.get("route_short_name", "").upper() == route_hint.upper()
+        ]
+        if hint_matches:
+            return hint_matches[0]
+    return route_id
+
+
+@app.post("/api/schedule/parse-and-plan")
+def api_schedule_parse_and_plan(payload: ScheduleParseRequest) -> dict[str, Any]:
+    """Parse EN/BM/Manglish prompt → legs, plan each dynamically, optionally save."""
+    now_ts = int(_time.time())
+    parsed = parse_prompt(payload.prompt)
+    route_id = _resolve_route_id(payload.route_id, None)
+
+    planned: list[dict[str, Any]] = []
+    saved_ids: list[int] = []
+    # Leg 1 origin: user's current position; later legs chain from previous dest
+    origin = {"lat": payload.user_lat, "lon": payload.user_lon, "name": "Your location"}
+    # Chained-leg day guard: a later leg never departs before the previous leg
+    # (if Leg 1 wrapped to tomorrow, Leg 2's "5pm" means tomorrow, not today).
+    prev_leg_floor_ts = 0
+    for leg in parsed.get("legs", []):
+        # honor an explicit route hint per leg
+        leg_route = _resolve_route_id(route_id, leg.get("route_hint"))
+        result = ai_scheduler.plan_leg(
+            leg_route,
+            leg,
+            origin,
+            now_ts=now_ts,
+            simulate_rain=payload.simulate_rain,
+            min_target_ts=prev_leg_floor_ts,
+        )
+        if "error" in result:
+            planned.append({"leg_label": leg.get("label"), "error": result["error"]})
+            continue
+        if result.get("bus_departure_ts"):
+            prev_leg_floor_ts = max(prev_leg_floor_ts, result["bus_departure_ts"])
+        route_info = gtfs_store.routes.get(leg_route, {})
+        result["route_id"] = leg_route
+        result["route_short_name"] = route_info.get("route_short_name", leg_route)
+        result["alighting_stop_name"] = result["destination"]["name"]
+        planned.append(result)
+
+        if payload.save:
+            record = db.save_scheduled_trip(
+                {
+                    "prompt": payload.prompt,
+                    "route_id": leg_route,
+                    "route_short_name": result["route_short_name"],
+                    "leg_label": result["leg_label"],
+                    "origin_lat": origin["lat"],
+                    "origin_lon": origin["lon"],
+                    "origin_name": origin.get("name"),
+                    "dest_lat": result["destination"]["lat"],
+                    "dest_lon": result["destination"]["lon"],
+                    "dest_name": result["destination"]["name"],
+                    "boarding_stop_id": result["boarding_stop_id"],
+                    "boarding_stop_name": result["boarding_stop_name"],
+                    "alighting_stop_name": result["destination"]["name"],
+                    "target_time_myt": result["target_time_myt"],
+                    "time_type": result["time_type"],
+                    "recommended_leave_ts": result["recommended_leave_ts"],
+                    "recommended_leave_myt": result["recommended_leave_myt"],
+                    "bus_departure_ts": result["bus_departure_ts"],
+                    "bus_departure_myt": result["bus_departure_myt"],
+                    "next_bus_myt": result["next_bus_myt"],
+                    "gap_to_next_min": result["gap_to_next_min"],
+                    "gap_warning": result["gap_warning"],
+                    "match_type": result["match_type"],
+                }
+            )
+            saved_ids.append(record["id"])
+
+        # chain: next leg's origin = this leg's resolved destination
+        origin = {
+            "lat": result["destination"]["lat"],
+            "lon": result["destination"]["lon"],
+            "name": result["destination"]["name"],
+        }
+
+    return {"parser_source": parsed.get("parser_source"), "legs": planned, "saved_ids": saved_ids}
+
+
+@app.get("/api/schedule")
+def api_schedule_list(user_id: str = Query(default="web-commuter", max_length=64)) -> dict[str, Any]:
+    """List scheduled legs; auto re-evaluate any within 45 min of departure."""
+    now_ts = int(_time.time())
+    trips = db.list_scheduled_trips(user_id=user_id)
+    refreshed: list[dict[str, Any]] = []
+    for t in trips:
+        if t.get("status") in ("completed", "cancelled"):
+            refreshed.append(t)
+            continue
+        leave_ts = t.get("recommended_leave_ts") or 0
+        bus_ts = t.get("bus_departure_ts") or 0
+        if bus_ts and abs(bus_ts - now_ts) <= 45 * 60:
+            # live re-evaluation against Live GPS + current weather
+            leg = {
+                "label": t.get("leg_label"),
+                "destination_query": t.get("dest_name"),
+                "target_time": t.get("target_time_myt"),
+                "time_type": t.get("time_type"),
+                "route_hint": None,
+            }
+            origin = {"lat": t.get("origin_lat"), "lon": t.get("origin_lon"), "name": t.get("origin_name")}
+            result = ai_scheduler.plan_leg(t.get("route_id"), leg, origin, now_ts=now_ts)
+            if "error" not in result:
+                updates = {
+                    "recommended_leave_ts": result["recommended_leave_ts"],
+                    "recommended_leave_myt": result["recommended_leave_myt"],
+                    "bus_departure_ts": result["bus_departure_ts"],
+                    "bus_departure_myt": result["bus_departure_myt"],
+                    "match_type": result["match_type"],
+                    "status": result["status"],
+                }
+                t = db.update_scheduled_trip_fields(t["id"], updates)
+        # status classification even without refresh
+        if t.get("status") == "active" and leave_ts:
+            bus_passed = now_ts >= bus_ts if bus_ts else now_ts >= leave_ts + 40 * 60
+            if bus_passed:
+                t = db.update_scheduled_trip_fields(t["id"], {"status": "completed"})
+        refreshed.append(t)
+    return {"trips": refreshed}
+
+
+@app.delete("/api/schedule/{trip_id}")
+def api_schedule_delete(trip_id: int) -> dict[str, Any]:
+    ok = db.delete_scheduled_trip(trip_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Scheduled trip not found")
+    return {"deleted": trip_id}
+
+
+@app.get("/api/schedule/{trip_id}/ics")
+def api_schedule_ics(trip_id: int):
+    """Calendar file with two VALARMs (15 min before + at Time Leave)."""
+    from datetime import datetime
+
+    from fastapi.responses import Response
+
+    t = db.get_scheduled_trip(trip_id)
+    if t is None:
+        raise HTTPException(status_code=404, detail="Scheduled trip not found")
+
+    def _ics_dt(ts: int) -> str:
+        return datetime.fromtimestamp(ts, tz=_MYT).strftime("%Y%m%dT%H%M%S")
+
+    route = t.get("route_short_name") or t.get("route_id")
+    dest = t.get("dest_name") or ""
+    board = t.get("boarding_stop_name") or ""
+    bus_ts = t.get("bus_departure_ts") or int(_time.time())
+    leave_ts = t.get("recommended_leave_ts") or bus_ts - 600
+    end_ts = bus_ts + 1800
+
+    summary = f"JomBas: {route} to {dest}"
+    desc = (
+        f"Leave by {t.get('recommended_leave_myt')} for the {t.get('bus_departure_myt')} bus. "
+        f"Board at {board}."
+        + (f" {t.get('gap_warning')}" if t.get("gap_warning") else "")
+    )
+
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//JomBas//Commute Scheduler//EN",
+        "CALSCALE:GREGORIAN",
+        "BEGIN:VEVENT",
+        f"UID:jombas-schedule-{trip_id}@jombas",
+        f"DTSTAMP:{_ics_dt(int(_time.time()))}",
+        f"DTSTART:{_ics_dt(leave_ts)}",
+        f"DTEND:{_ics_dt(end_ts)}",
+        f"SUMMARY:{summary}",
+        f"DESCRIPTION:{desc}",
+        "BEGIN:VALARM",
+        "TRIGGER:-PT15M",
+        "ACTION:DISPLAY",
+        f"DESCRIPTION:JomBas reminder — leave at {t.get('recommended_leave_myt')} for {route}",
+        "END:VALARM",
+        "BEGIN:VALARM",
+        "TRIGGER:PT0S",
+        "ACTION:DISPLAY",
+        f"DESCRIPTION:JomBas — Leave NOW for the {t.get('bus_departure_myt')} {route} bus at {board}",
+        "END:VALARM",
+        "END:VEVENT",
+        "END:VCALENDAR",
+    ]
+    return Response(
+        content="\r\n".join(lines),
+        media_type="text/calendar",
+        headers={"Content-Disposition": f'attachment; filename="jombas-trip-{trip_id}.ics"'},
+    )

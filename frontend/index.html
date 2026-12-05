@@ -140,6 +140,25 @@
 
     <!-- 2. TRIP PLANNER & LEAVE SUMMARY -->
     <section class="trip-card" aria-label="Trip planner and leave summary">
+      <!-- Ask JomBas natural-language scheduler -->
+      <div class="ask-bar">
+        <input
+          id="ask-input"
+          type="text"
+          placeholder='✨ Ask JomBas: e.g. "Go Perpustakaan UM at 10am, back KK8 ~5pm"'
+          autocomplete="off"
+        />
+        <button id="btn-ask-plan" class="ask-btn" type="button">Plan</button>
+      </div>
+
+      <!-- My Planned Trips -->
+      <div id="schedule-panel" class="schedule-panel is-hidden">
+        <div class="schedule-panel-head">
+          <span class="schedule-title">My Planned Trips</span>
+        </div>
+        <div id="schedule-legs"></div>
+      </div>
+
       <div class="planner-grid">
         <div class="field-group">
           <label class="planner-label" for="dest-search">Where are you going?</label>
