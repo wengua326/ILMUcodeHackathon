@@ -36,7 +36,9 @@ class BackgroundPoller:
         self.alert_callback = alert_callback
 
         self._task: asyncio.Task[None] | None = None
-        self._stop_event = asyncio.Event()
+        # Created lazily in start(): an Event bound to the loop active at __init__
+        # breaks when later lifespans run on a different event loop.
+        self._stop_event: asyncio.Event | None = None
         # Track previous projected distance along shape per vehicle_id to detect stop crossings
         self._prev_vehicle_progress: dict[str, tuple[str, float]] = {}
         self.poll_count: int = 0
@@ -44,12 +46,13 @@ class BackgroundPoller:
 
     def start(self) -> None:
         if self._task is None or self._task.done():
-            self._stop_event.clear()
+            self._stop_event = asyncio.Event()
             self._task = asyncio.create_task(self._run_loop(), name="gtfs-rt-poller")
             logger.info("Background GTFS-RT poller started (interval=%ds)", POLL_INTERVAL_SECONDS)
 
     async def stop(self) -> None:
-        self._stop_event.set()
+        if self._stop_event is not None:
+            self._stop_event.set()
         if self._task is not None:
             self._task.cancel()
             try:
@@ -185,7 +188,7 @@ class BackgroundPoller:
                 logger.warning("Failed to dispatch alert to %s: %s", user_id, exc)
 
     async def _run_loop(self) -> None:
-        while not self._stop_event.is_set():
+        while self._stop_event is None or not self._stop_event.is_set():
             try:
                 count = await self.poll_once()
                 logger.debug("Polled %d live Rapid KL buses (%dms)", count, self.last_poll_duration_ms)

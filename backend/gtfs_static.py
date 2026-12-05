@@ -16,7 +16,14 @@ from typing import Any
 
 import requests
 
-from .config import GTFS_CACHE_DIR, GTFS_CATEGORY, GTFS_STATIC_MAX_AGE_SEC, GTFS_STATIC_URL, MYT
+from .config import (
+    GTFS_CACHE_DIR,
+    GTFS_CATEGORY,
+    GTFS_CATEGORIES,
+    GTFS_STATIC_MAX_AGE_SEC,
+    gtfs_static_url,
+    MYT,
+)
 from .walking import haversine_m
 
 logger = logging.getLogger(__name__)
@@ -100,47 +107,61 @@ class GTFSStaticStore:
             if (time.time() - self.loaded_at) < GTFS_STATIC_MAX_AGE_SEC:
                 return
 
-        need_download = force_refresh or not self.zip_path.exists()
-        if not need_download:
-            age = time.time() - self.zip_path.stat().st_mtime
-            if age > GTFS_STATIC_MAX_AGE_SEC:
-                need_download = True
+        for category in GTFS_CATEGORIES:
+            zip_path = self.cache_dir / f"{category}.zip"
+            need_download = force_refresh or not zip_path.exists()
+            if not need_download:
+                age = time.time() - zip_path.stat().st_mtime
+                if age > GTFS_STATIC_MAX_AGE_SEC:
+                    need_download = True
+            if need_download:
+                try:
+                    url = gtfs_static_url(category)
+                    logger.info("Downloading GTFS Static from %s ...", url)
+                    resp = requests.get(url, timeout=60)
+                    resp.raise_for_status()
+                    tmp_path = zip_path.with_suffix(".zip.tmp")
+                    tmp_path.write_bytes(resp.content)
+                    tmp_path.replace(zip_path)
+                    logger.info("Cached %s GTFS Static ZIP (%d bytes)", category, len(resp.content))
+                except Exception as exc:
+                    logger.warning("GTFS Static download failed for %s: %s", category, exc)
+                    if not zip_path.exists():
+                        if category == GTFS_CATEGORIES[0]:
+                            raise
+                        continue  # secondary category is best-effort
 
-        if need_download:
-            try:
-                logger.info("Downloading Rapid KL GTFS Static from %s ...", GTFS_STATIC_URL)
-                resp = requests.get(GTFS_STATIC_URL, timeout=30)
-                resp.raise_for_status()
-                tmp_path = self.zip_path.with_suffix(".zip.tmp")
-                tmp_path.write_bytes(resp.content)
-                tmp_path.replace(self.zip_path)
-                logger.info("Cached GTFS Static ZIP (%d bytes)", len(resp.content))
-            except Exception as exc:
-                logger.warning("GTFS Static download failed: %s", exc)
-                if not self.zip_path.exists():
-                    raise
+            if zip_path.exists():
+                self._parse_zip(zip_path, category)
 
-        self._parse_zip(self.zip_path)
         self.loaded_at = time.time()
 
-    def _parse_zip(self, zip_path: Path) -> None:
-        routes: dict[str, dict[str, Any]] = {}
-        stops: dict[str, dict[str, Any]] = {}
-        trips: dict[str, dict[str, Any]] = {}
-        route_shapes: dict[str, list[str]] = defaultdict(list)
+    def _parse_zip(self, zip_path: Path, category: str = "") -> None:
+        routes: dict[str, dict[str, Any]] = self.routes
+        stops: dict[str, dict[str, Any]] = self.stops
+        trips: dict[str, dict[str, Any]] = self.trips
+        route_shapes: dict[str, list[str]] = self.route_shapes
         representative_trip_for_shape: dict[str, str] = {}
         headsigns: dict[str, str] = {}  # route_id -> first trip_headsign seen
         calendar: dict[str, dict[str, Any]] = {}
+        shapes: dict[str, list[ShapePoint]] = {}
+        trip_stop_times: dict[str, list[tuple[int, str, str, str]]] = {}
+        scheduled_times: dict[tuple[str, str, str], list[str]] = defaultdict(list)
+        scheduled_times_by_seq: dict[tuple[str, int, str, str], list[str]] = defaultdict(list)
+        shape_stops: dict[str, list[OrderedStop]] = {}
 
         with zipfile.ZipFile(zip_path, "r") as zf:
             with zf.open("routes.txt") as f:
                 for row in csv.DictReader(io.TextIOWrapper(f, encoding="utf-8-sig")):
                     rid = row["route_id"].strip()
+                    if rid in routes:
+                        continue  # first feed wins on collisions
                     routes[rid] = {
                         "route_id": rid,
                         "route_short_name": row.get("route_short_name", rid).strip() or rid,
                         "route_long_name": row.get("route_long_name", "").strip(),
                         "route_color": row.get("route_color", "006CFF").strip() or "006CFF",
+                        "category": category,
                     }
 
             with zf.open("stops.txt") as f:
@@ -151,6 +172,8 @@ class GTFSStaticStore:
                         lon = float(row["stop_lon"])
                     except (ValueError, TypeError):
                         continue
+                    if sid in stops:
+                        continue  # first feed wins
                     stops[sid] = {
                         "stop_id": sid,
                         "stop_name": row.get("stop_name", sid).strip(),
@@ -187,6 +210,8 @@ class GTFSStaticStore:
                 for row in csv.DictReader(io.TextIOWrapper(f, encoding="utf-8-sig")):
                     tid = row["trip_id"].strip()
                     rid = row["route_id"].strip()
+                    if tid in trips:
+                        continue  # first feed wins
                     shid = row.get("shape_id", "").strip()
                     sid = row.get("service_id", "weekday").strip()
                     direction = row.get("direction_id", "0").strip()
@@ -211,6 +236,8 @@ class GTFSStaticStore:
             with zf.open("shapes.txt") as f:
                 for row in csv.DictReader(io.TextIOWrapper(f, encoding="utf-8-sig")):
                     shid = row["shape_id"].strip()
+                    if shid in shapes:
+                        continue  # first feed wins
                     try:
                         seq = int(row["shape_pt_sequence"])
                         lat = float(row["shape_pt_lat"])
@@ -219,7 +246,6 @@ class GTFSStaticStore:
                         continue
                     raw_shapes[shid].append((seq, lat, lon))
 
-            shapes: dict[str, list[ShapePoint]] = {}
             for shid, pts in raw_shapes.items():
                 pts.sort(key=lambda x: x[0])
                 ordered: list[ShapePoint] = []
@@ -236,8 +262,6 @@ class GTFSStaticStore:
             rep_trips = set(representative_trip_for_shape.values())
             rep_stop_rows: dict[str, list[tuple[int, str]]] = defaultdict(list)
             trip_stop_times: dict[str, list[tuple[int, str, str, str]]] = defaultdict(list)
-            scheduled_times: dict[tuple[str, str, str], list[str]] = defaultdict(list)
-            scheduled_times_by_seq: dict[tuple[str, int, str, str], list[str]] = defaultdict(list)
 
             with zf.open("stop_times.txt") as f:
                 for row in csv.DictReader(io.TextIOWrapper(f, encoding="utf-8-sig")):
@@ -265,7 +289,8 @@ class GTFSStaticStore:
 
         # Normalize MRT-feeder schema: route_short_name is empty and route_long_name
         # holds the route code (e.g. "T815"); derive human names from trip_headsign.
-        route_code_to_id: dict[str, str] = {}
+        # rapid-bus-kl routes keep their own short names (e.g. "T789").
+        route_code_to_id: dict[str, str] = dict(self.route_code_to_id)
         for rid, r in routes.items():
             long_name = r["route_long_name"]
             if long_name and long_name not in route_code_to_id:
@@ -283,19 +308,30 @@ class GTFSStaticStore:
         self.routes = routes
         self.stops = stops
         self.trips = trips
-        self.shapes = shapes
-        self.route_shapes = route_shapes
-        self.scheduled_times = scheduled_times
-        self.scheduled_times_by_seq = scheduled_times_by_seq
-        self.trip_stop_times = {
-            tid: sorted(rows, key=lambda x: x[0]) for tid, rows in trip_stop_times.items()
+        # merge (not overwrite) so multi-category loads accumulate
+        self.shapes = {**self.shapes, **shapes}
+        for rid, shids in route_shapes.items():
+            existing = self.route_shapes.get(rid, [])
+            for shid in shids:
+                if shid not in existing:
+                    existing.append(shid)
+            self.route_shapes[rid] = existing
+        for k, v in scheduled_times.items():
+            self.scheduled_times[k].extend(v)
+        for k, v in scheduled_times_by_seq.items():
+            self.scheduled_times_by_seq[k].extend(v)
+        merged_trip_times = {
+            tid: sorted(rows, key=lambda x: x[0])
+            for tid, rows in trip_stop_times.items()
         }
-        self.calendar = calendar
+        self.trip_stop_times = {**merged_trip_times, **self.trip_stop_times}
+        self.calendar = {**self.calendar, **calendar}
         self.route_code_to_id = route_code_to_id
 
         # Build monotonically increasing stop projections along each shape
-        shape_stops: dict[str, list[OrderedStop]] = {}
         for shid, tid in representative_trip_for_shape.items():
+            if shid in self.shape_stops:
+                continue  # first feed wins
             rows = sorted(rep_stop_rows.get(tid, []), key=lambda x: x[0])
             ordered_stops: list[OrderedStop] = []
             min_dist = 0.0
@@ -322,9 +358,10 @@ class GTFSStaticStore:
                 )
             shape_stops[shid] = ordered_stops
 
-        self.shape_stops = shape_stops
+        self.shape_stops = {**self.shape_stops, **shape_stops}
         logger.info(
-            "GTFS Static loaded: %d routes, %d stops, %d trips, %d shapes",
+            "GTFS Static loaded (%s): %d routes, %d stops, %d trips, %d shapes (total)",
+            category,
             len(self.routes),
             len(self.stops),
             len(self.trips),
@@ -361,6 +398,12 @@ class GTFSStaticStore:
                 for sid, info in self.calendar.items()
                 if info["days"].get(dt.weekday(), False)
             ]
+        # rapid-bus-kl uses literal "weekday"/"weekend" service ids: always append
+        # the matching literal so its timetable lookups resolve even without a
+        # calendar.txt entry for them.
+        literal = "weekend" if dt.weekday() >= 5 else "weekday"
+        if literal not in active:
+            active.append(literal)
         return active
 
     def get_trip_end_sec(self, trip_id: str) -> int | None:
