@@ -28,6 +28,16 @@
     gpsWatchId: null,
     wakeLock: null,
     rideTarget: null, // {lat, lon, name} of alighting stop
+    // Safe Ride state
+    safeModalOpen: false,
+    activeSafeToken: null,
+    activeShareUrl: null,
+    fakeCallTimer: null,
+    fakeCallActive: false,
+    fcRingOsc: null,
+    // Impact state
+    impactModalOpen: false,
+    impactRange: "day",
     routes: [],
     stops: [],
     lastEtaResponse: null,
@@ -123,6 +133,9 @@
       if (e.key === "Escape") {
         if (state.routePopoverOpen) toggleRoutePopover(false);
         if (state.altModalOpen) setAltModal(false);
+        if (state.safeModalOpen) setSafeModal(false);
+        if (state.impactModalOpen) setImpactModal(false);
+        if (state.fakeCallActive) endFakeCall();
         hideDestResults();
       }
     });
@@ -163,8 +176,56 @@
     // Ring the Bus Bell (ride watch)
     $("btn-ride-watch").addEventListener("click", toggleRideWatch);
     $("btn-test-bell").addEventListener("click", () => triggerBell(true));
-    $("btn-got-off").addEventListener("click", dismissBell);
+    $("btn-got-off").addEventListener("click", () => {
+      dismissBell();
+      promptLogImpactTrip();
+    });
     $("btn-stop-watch").addEventListener("click", () => stopRideWatch(true));
+
+    // Safe Ride modal
+    $("btn-safe-ride").addEventListener("click", () => setSafeModal(!state.safeModalOpen));
+    $("btn-close-safe").addEventListener("click", () => setSafeModal(false));
+    $("safe-backdrop").addEventListener("click", () => setSafeModal(false));
+    $("btn-start-share").addEventListener("click", startShareRide);
+    $("btn-copy-link").addEventListener("click", copyShareLink);
+    $("btn-arrived-safe").addEventListener("click", arrivedSafely);
+    $("btn-silent-sos").addEventListener("click", silentSOS);
+    $("btn-copy-sos").addEventListener("click", copySOSMessage);
+    $("btn-fake-call").addEventListener("click", startFakeCall);
+    $("btn-fc-answer").addEventListener("click", answerFakeCall);
+    $("btn-fc-decline").addEventListener("click", endFakeCall);
+    $("btn-fc-end").addEventListener("click", endFakeCall);
+
+    // Impact modal
+    $("btn-impact").addEventListener("click", () => setImpactModal(!state.impactModalOpen));
+    $("btn-close-impact").addEventListener("click", () => setImpactModal(false));
+    $("impact-backdrop").addEventListener("click", () => setImpactModal(false));
+    document.querySelectorAll(".impact-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        state.impactRange = tab.dataset.range;
+        document.querySelectorAll(".impact-tab").forEach((t) =>
+          t.classList.toggle("is-active", t === tab)
+        );
+        loadImpact();
+      });
+    });
+    $("btn-log-trip").addEventListener("click", logCurrentTrip);
+    $("btn-copy-report").addEventListener("click", copyImpactReport);
+
+    // Load saved trusted contact from localStorage (never sent to backend)
+    const savedName = localStorage.getItem("jombas_contact_name");
+    const savedPhone = localStorage.getItem("jombas_contact_phone");
+    if (savedName) $("safe-contact-name").value = savedName;
+    if (savedPhone) $("safe-contact-phone").value = savedPhone;
+    ["safe-contact-name", "safe-contact-phone"].forEach((id) => {
+      $(id).addEventListener("input", () => {
+        localStorage.setItem(
+          "jombas_contact_name",
+          $("safe-contact-name").value.trim() || "Roommate"
+        );
+        localStorage.setItem("jombas_contact_phone", $("safe-contact-phone").value.trim());
+      });
+    });
 
     // Reset boarding stop to auto
     $("btn-reset-stop").addEventListener("click", () => {
@@ -345,6 +406,11 @@
         (planRes?.match?.stop_wait_min ?? 0) > 20 ||
         (data.upcoming_buses || []).length === 0;
       $("btn-missed-bus").classList.toggle("is-attention", shouldHighlight);
+
+      // Night highlight for Safe Ride (after 19:00 or before 06:00 MYT)
+      const nowMyt = new Date(Date.now() + 8 * 3600 * 1000 + new Date().getTimezoneOffset() * 60000);
+      const night = nowMyt.getHours() >= 19 || nowMyt.getHours() < 6;
+      $("btn-safe-ride").classList.toggle("is-night", night);
 
       if (state.altModalOpen) refreshAlternatives();
     } catch (err) {
@@ -1260,6 +1326,436 @@
     } else {
       returnBanner.classList.add("is-hidden");
     }
+  }
+
+  // ------------------------------------------------------------------------
+  // Safe Ride — night safety suite (opt-in, zero PII to backend)
+  // ------------------------------------------------------------------------
+  function setSafeModal(open) {
+    state.safeModalOpen = open;
+    $("safe-ride-modal").classList.toggle("is-hidden", !open);
+    $("safe-backdrop").classList.toggle("is-hidden", !open);
+    $("btn-safe-ride").classList.toggle("is-on", open);
+    if (open) updateEmergencyReadout();
+  }
+
+  function currentPlanFacts() {
+    const plan = state.lastPlanResponse;
+    const route =
+      state.routes.find((r) => r.route_id === state.routeId)?.route_short_name || state.routeId;
+    const bus = (state.lastEtaResponse?.upcoming_buses || []).find((b) => !b.is_stale);
+    return {
+      routeShort: route,
+      plate: bus?.license_plate || null,
+      boarding: plan?.boarding_stop?.stop_name || state.stops.find((s) => s.stop_id === state.stopId)?.stop_name || "—",
+      alighting: plan?.alighting_stop?.stop_name || null,
+      etaArrivalMyt: plan?.arrival_myt || plan?.match?.bus_arrival_myt || null,
+      etaArrivalTs: plan?.arrival_ts || plan?.match?.bus_arrival_ts || null,
+    };
+  }
+
+  function updateEmergencyReadout() {
+    const facts = currentPlanFacts();
+    $("er-route-val").textContent = facts.plate
+      ? `Rapid KL ${facts.routeShort} · Plate ${facts.plate}`
+      : `Rapid KL ${facts.routeShort} · No live plate detected`;
+    // Nearest stop to the user's pin (live GPS falls back to the map pin)
+    let nearest = null;
+    let bestD = Infinity;
+    for (const s of state.stops) {
+      const d = distanceMeters(state.userLat, state.userLon, s.lat, s.lon);
+      if (d < bestD) {
+        bestD = d;
+        nearest = s;
+      }
+    }
+    $("er-loc-val").textContent = nearest
+      ? `Near ${nearest.stop_name} (${state.userLat.toFixed(4)}, ${state.userLon.toFixed(4)})`
+      : `${state.userLat.toFixed(4)}, ${state.userLon.toFixed(4)}`;
+    // Optional 4th dial button for the saved contact
+    const phone = ($("safe-contact-phone").value || "").replace(/\D/g, "");
+    const name = ($("safe-contact-name").value || "").trim() || "Roommate";
+    const dial = $("dial-contact");
+    if (phone.length >= 9) {
+      dial.classList.remove("is-hidden");
+      dial.href = `tel:${phone}`;
+      dial.textContent = `📞 Call ${name}`;
+    } else {
+      dial.classList.add("is-hidden");
+    }
+  }
+
+  function normalizeWaPhone(raw) {
+    const digits = (raw || "").replace(/\D/g, "");
+    if (!digits) return "";
+    if (digits.startsWith("60")) return digits;
+    if (digits.startsWith("0")) return `60${digits.slice(1)}`;
+    return `60${digits}`;
+  }
+
+  async function startShareRide() {
+    const facts = currentPlanFacts();
+    if (!facts.alighting || !facts.etaArrivalTs) {
+      alert("Set a destination first so the ride can be shared.");
+      return;
+    }
+    try {
+      const res = await fetch("/api/safe-rides", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          route_short_name: facts.routeShort,
+          license_plate: facts.plate,
+          boarding_stop: facts.boarding,
+          alighting_stop: facts.alighting,
+          eta_arrival_myt: facts.etaArrivalMyt || "",
+          eta_arrival_ts: facts.etaArrivalTs,
+          last_lat: state.userLat,
+          last_lon: state.userLon,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      state.activeSafeToken = data.token;
+      state.activeShareUrl = `${window.location.origin}${data.share_url}`;
+      $("share-active-row").classList.remove("is-hidden");
+      $("btn-start-share").classList.add("is-hidden");
+
+      // Open WhatsApp with the ride link if a contact is saved
+      const phone = normalizeWaPhone($("safe-contact-phone").value);
+      const msg = `I'm on Rapid KL ${facts.routeShort}${facts.plate ? ` (Plate ${facts.plate})` : ""} from ${facts.boarding} to ${facts.alighting}, arriving ~${facts.etaArrivalMyt}. Track me live: ${state.activeShareUrl}`;
+      if (phone) {
+        window.open(
+          `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`,
+          "_blank",
+          "noopener"
+        );
+      } else {
+        copyToClipboard(msg);
+      }
+    } catch (err) {
+      console.error("safe ride create error", err);
+    }
+  }
+
+  function copyShareLink() {
+    if (state.activeShareUrl) copyToClipboard(state.activeShareUrl);
+  }
+
+  async function arrivedSafely() {
+    if (!state.activeSafeToken) return;
+    try {
+      await fetch(`/api/safe-rides/${state.activeSafeToken}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "arrived_safe" }),
+      });
+    } catch (err) {
+      console.error("safe ride patch error", err);
+    }
+    // reset the share UI
+    state.activeSafeToken = null;
+    state.activeShareUrl = null;
+    $("share-active-row").classList.add("is-hidden");
+    $("btn-start-share").classList.remove("is-hidden");
+    // 1-tap trip logging
+    promptLogImpactTrip();
+  }
+
+  async function getSOSLocation() {
+    // Real GPS when available; never blocks — falls back to the map pin
+    return new Promise((resolve) => {
+      if (!navigator.geolocation) {
+        resolve({ lat: state.userLat, lon: state.userLon });
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
+        () => resolve({ lat: state.userLat, lon: state.userLon }),
+        { enableHighAccuracy: true, timeout: 4000 }
+      );
+    });
+  }
+
+  async function buildSOSMessage() {
+    const facts = currentPlanFacts();
+    const loc = await getSOSLocation();
+    const stop = facts.alighting || facts.boarding;
+    return (
+      `I feel unsafe on Rapid KL ${facts.routeShort}` +
+      `${facts.plate ? ` (Plate: ${facts.plate})` : ""} — ` +
+      `my live pin: https://maps.google.com/?q=${loc.lat},${loc.lon}. ` +
+      `Please call me / meet me at ${stop}.`
+    );
+  }
+
+  async function silentSOS() {
+    const msg = await buildSOSMessage();
+    const phone = normalizeWaPhone($("safe-contact-phone").value);
+    if (phone) {
+      window.open(
+        `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`,
+        "_blank",
+        "noopener"
+      );
+    } else {
+      copyToClipboard(msg);
+    }
+  }
+
+  async function copySOSMessage() {
+    copyToClipboard(await buildSOSMessage());
+  }
+
+  // ------------------------------------------------------------------------
+  // Fake call — discreet escape
+  // ------------------------------------------------------------------------
+  function startFakeCall() {
+    state.fakeCallActive = true;
+    const overlay = $("fake-call-overlay");
+    overlay.classList.remove("is-hidden");
+    $("fc-countdown").classList.remove("is-hidden");
+    $("fc-countdown").textContent = "Incoming call in 5s…";
+    $("fc-incoming").classList.add("is-hidden");
+    $("fc-active").classList.add("is-hidden");
+
+    let remaining = 5;
+    clearInterval(state.fakeCallTimer);
+    state.fakeCallTimer = setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        clearInterval(state.fakeCallTimer);
+        showIncomingCall();
+      } else {
+        $("fc-countdown").textContent = `Incoming call in ${remaining}s… (tap to ring now)`;
+      }
+    }, 1000);
+    // tap the countdown to ring immediately
+    $("fc-countdown").onclick = () => {
+      clearInterval(state.fakeCallTimer);
+      showIncomingCall();
+    };
+  }
+
+  function showIncomingCall() {
+    const name = ($("safe-contact-name").value || "").trim() || "Roommate";
+    $("fc-countdown").classList.add("is-hidden");
+    $("fc-caller-name").textContent = name;
+    $("fc-incoming").classList.remove("is-hidden");
+    playRingtone();
+    try {
+      navigator.vibrate?.([500, 300, 500]);
+    } catch (_) {}
+  }
+
+  function playRingtone() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      state.fcRingOsc = ctx;
+      // classic double-ring pattern, repeating
+      const ring = () => {
+        if (!state.fakeCallActive) return;
+        [0, 0.25].forEach((offset) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.frequency.value = 440;
+          osc.type = "sine";
+          gain.gain.setValueAtTime(0.001, ctx.currentTime + offset);
+          gain.gain.exponentialRampToValueAtTime(0.3, ctx.currentTime + offset + 0.03);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + offset + 0.2);
+          osc.connect(gain).connect(ctx.destination);
+          osc.start(ctx.currentTime + offset);
+          osc.stop(ctx.currentTime + offset + 0.25);
+        });
+      };
+      ring();
+      state.fakeCallTimer = setInterval(ring, 2000);
+    } catch (_) {}
+  }
+
+  function answerFakeCall() {
+    stopRingtone();
+    $("fc-incoming").classList.add("is-hidden");
+    $("fc-active").classList.remove("is-hidden");
+    // live call timer
+    let sec = 1;
+    const facts = currentPlanFacts();
+    $("fc-script").textContent = `Yeah I'm arriving at ${facts.alighting || "your stop"} in 2 minutes, see you there!`;
+    clearInterval(state.fakeCallTimer);
+    state.fakeCallTimer = setInterval(() => {
+      sec += 1;
+      const mm = String(Math.floor(sec / 60)).padStart(2, "0");
+      const ss = String(sec % 60).padStart(2, "0");
+      $("fc-timer").textContent = `${mm}:${ss}`;
+    }, 1000);
+  }
+
+  function endFakeCall() {
+    clearInterval(state.fakeCallTimer);
+    stopRingtone();
+    state.fakeCallActive = false;
+    $("fake-call-overlay").classList.add("is-hidden");
+    $("fc-countdown").classList.add("is-hidden");
+    $("fc-incoming").classList.add("is-hidden");
+    $("fc-active").classList.add("is-hidden");
+  }
+
+  function stopRingtone() {
+    try {
+      state.fcRingOsc?.close();
+    } catch (_) {}
+    state.fcRingOsc = null;
+    clearInterval(state.fakeCallTimer);
+  }
+
+  // ------------------------------------------------------------------------
+  // Impact report modal
+  // ------------------------------------------------------------------------
+  function setImpactModal(open) {
+    state.impactModalOpen = open;
+    $("impact-modal").classList.toggle("is-hidden", !open);
+    $("impact-backdrop").classList.toggle("is-hidden", !open);
+    if (open) loadImpact();
+  }
+
+  async function loadImpact() {
+    try {
+      const res = await fetch(`/api/impact?range=${state.impactRange}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      renderImpact(data);
+    } catch (err) {
+      console.error("impact fetch error", err);
+    }
+  }
+
+  function renderImpact(data) {
+    $("impact-wait").textContent = `${Math.round(data.total_wait_saved_min)} min`;
+    $("impact-wait-sub").textContent = data.avg_wait_min != null
+      ? `avg wait ${data.avg_wait_min} min`
+      : "no waits logged yet";
+    $("impact-money").textContent = `RM ${data.total_money_saved_rm.toFixed(2)}`;
+    $("impact-co2").textContent = `${data.total_co2_saved_kg.toFixed(2)} kg`;
+    $("impact-co2-sub").textContent = `≈ ${data.phone_charges_equiv} phone charges`;
+
+    const tripsBox = $("impact-trips");
+    if (!data.recent_trips.length) {
+      tripsBox.innerHTML = '<div class="impact-empty">No trips in this range yet — log one below!</div>';
+      return;
+    }
+    tripsBox.innerHTML = data.recent_trips
+      .map((t) => {
+        const when = new Date((t.created_at + 8 * 3600) * 1000).toISOString().slice(0, 16).replace("T", " ");
+        const outcome = t.outcome === "caught" ? "✓" : "✕";
+        const money = t.money_saved_rm != null ? ` · RM ${t.money_saved_rm.toFixed(2)} saved` : "";
+        return `<div class="impact-trip-row">
+          <span class="impact-trip-outcome is-${t.outcome}">${outcome}</span>
+          <span class="impact-trip-route">${escapeHtml(t.route_short_name || t.route_id)}</span>
+          <span class="impact-trip-detail">${escapeHtml(t.boarding_stop_name || "")} → ${escapeHtml(t.alighting_stop_name || "")}${money}</span>
+          <span class="impact-trip-time mono-label">${when}</span>
+        </div>`;
+      })
+      .join("");
+  }
+
+  async function logCurrentTrip() {
+    const facts = currentPlanFacts();
+    const plan = state.lastPlanResponse;
+    const primaryBus = (state.lastEtaResponse?.upcoming_buses || []).find((b) => !b.is_stale);
+    const my50 = $("chk-my50").checked;
+    const waitMin = primaryBus ? Math.max(0, primaryBus.eta_mid_min - 2) : null;
+    const payload = {
+      user_id: "web-commuter",
+      route_id: state.routeId,
+      stop_id: state.stopId,
+      trip_id: primaryBus?.trip_id || null,
+      outcome: "caught",
+      wait_min: waitMin,
+      typical_headway_min: 20,
+      route_short_name: facts.routeShort,
+      boarding_stop_name: facts.boarding,
+      alighting_stop_name: facts.alighting || facts.boarding,
+      distance_km: null,
+      grab_est_rm: null,
+      bus_fare_rm: my50 ? 0.0 : 1.0,
+    };
+    // Enrich with distance & Grab estimate from the current alternatives data
+    if (state.lastAltResponse) {
+      const g = state.lastAltResponse.grab;
+      if (g && g.available) {
+        payload.grab_est_rm = g.price_low_rm;
+        payload.distance_km = g.distance_km;
+      }
+    }
+    if (payload.distance_km == null && plan?.alighting_stop) {
+      const bs = plan.boarding_stop;
+      const as = plan.alighting_stop;
+      payload.distance_km = round1(
+        distanceMeters(bs.lat, bs.lon, as.lat, as.lon) / 1000
+      );
+    }
+    try {
+      const res = await fetch("/api/checkins", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await loadImpact();
+    } catch (err) {
+      console.error("log trip error", err);
+    }
+  }
+
+  function promptLogImpactTrip() {
+    // 1-tap logging prompt after "I got off" / "I Arrived Safely"
+    setImpactModal(true);
+  }
+
+  async function copyImpactReport() {
+    try {
+      const res = await fetch(`/api/impact?range=${state.impactRange}`);
+      const d = await res.json();
+      const report = [
+        `# JomBas Commute Impact (${state.impactRange})`,
+        ``,
+        `- Trips logged: **${d.trips_count}** (caught ${d.caught_count})`,
+        `- Wait time saved: **${Math.round(d.total_wait_saved_min)} min** (avg wait ${d.avg_wait_min ?? "—"} min)`,
+        `- Money saved vs Grab: **RM ${d.total_money_saved_rm.toFixed(2)}**`,
+        `- CO₂ saved: **${d.total_co2_saved_kg.toFixed(2)} kg** (≈ ${d.phone_charges_equiv} phone charges)`,
+        `- Distance bussed: **${d.total_distance_km} km**`,
+        ``,
+        `_Data: official Rapid KL GTFS + OSRM walk routing. Formulas: wait saved = max(0, headway/2 − actual wait); money = max(0, Grab est − bus fare); CO₂ = km × 0.082._`,
+      ].join("\n");
+      copyToClipboard(report);
+    } catch (err) {
+      console.error("copy report error", err);
+    }
+  }
+
+  function round1(x) {
+    return Math.round(x * 10) / 10;
+  }
+
+  function copyToClipboard(text) {
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
+    } else {
+      fallbackCopy(text);
+    }
+  }
+
+  function fallbackCopy(text) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand("copy");
+    } catch (_) {}
+    document.body.removeChild(ta);
   }
 
   // ------------------------------------------------------------------------

@@ -103,6 +103,22 @@ class Database:
                     created_at INTEGER NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS safe_rides (
+                    token TEXT PRIMARY KEY,
+                    route_short_name TEXT,
+                    license_plate TEXT,
+                    boarding_stop TEXT,
+                    alighting_stop TEXT,
+                    eta_arrival_myt TEXT,
+                    eta_arrival_ts INTEGER,
+                    status TEXT NOT NULL DEFAULT 'active',
+                    last_lat REAL,
+                    last_lon REAL,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    expires_at INTEGER NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS replay_frames (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     recorded_at INTEGER NOT NULL,
@@ -112,6 +128,27 @@ class Database:
                 );
                 """
             )
+            self._upgrade_schema(conn)
+
+    def _upgrade_schema(self, conn: Any) -> None:
+        """Safe additive migrations: ALTER TABLE only adds columns that are missing."""
+        # trip_logs impact columns
+        desired = {
+            "route_short_name": "TEXT",
+            "boarding_stop_name": "TEXT",
+            "alighting_stop_name": "TEXT",
+            "distance_km": "REAL",
+            "grab_est_rm": "REAL",
+            "bus_fare_rm": "REAL DEFAULT 1.0",
+            "money_saved_rm": "REAL",
+            "co2_saved_kg": "REAL",
+        }
+        existing = {
+            row["name"] for row in conn.execute("PRAGMA table_info(trip_logs)").fetchall()
+        }
+        for col, col_type in desired.items():
+            if col not in existing:
+                conn.execute(f"ALTER TABLE trip_logs ADD COLUMN {col} {col_type}")
 
     # ------------------------------------------------------------------
     # Vehicle snapshots & stop pass-through history
@@ -469,15 +506,34 @@ class Database:
         wait_min: float | None = None,
         estimated_saved_min: float | None = None,
         notes: str | None = None,
+        route_short_name: str | None = None,
+        boarding_stop_name: str | None = None,
+        alighting_stop_name: str | None = None,
+        distance_km: float | None = None,
+        grab_est_rm: float | None = None,
+        bus_fare_rm: float | None = 1.0,
     ) -> dict[str, Any]:
+        """Log a trip with transparent impact formulas:
+        money_saved_rm = max(0, grab_est_rm - bus_fare_rm)
+        co2_saved_kg  = round(distance_km * 0.082, 3)  (0.171 car - 0.089 bus per km)
+        """
+        money_saved_rm = None
+        if grab_est_rm is not None and bus_fare_rm is not None:
+            money_saved_rm = round(max(0.0, grab_est_rm - bus_fare_rm), 2)
+        co2_saved_kg = None
+        if distance_km is not None:
+            co2_saved_kg = round(distance_km * 0.082, 3)
+
         now = int(time.time())
         with self.connect() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO trip_logs
                     (user_id, channel, route_id, stop_id, trip_id, outcome,
-                     wait_min, estimated_saved_min, notes, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     wait_min, estimated_saved_min, notes, created_at,
+                     route_short_name, boarding_stop_name, alighting_stop_name,
+                     distance_km, grab_est_rm, bus_fare_rm, money_saved_rm, co2_saved_kg)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     user_id,
@@ -490,12 +546,191 @@ class Database:
                     estimated_saved_min,
                     notes,
                     now,
+                    route_short_name,
+                    boarding_stop_name,
+                    alighting_stop_name,
+                    distance_km,
+                    grab_est_rm,
+                    bus_fare_rm,
+                    money_saved_rm,
+                    co2_saved_kg,
                 ),
             )
             row = conn.execute(
                 "SELECT * FROM trip_logs WHERE id = ?", (cur.lastrowid,)
             ).fetchone()
         return dict(row)
+
+    def get_impact_stats(self, range_key: str, user_id: str = "web-commuter") -> dict[str, Any]:
+        """Impact stats for a MYT-anchored range: day | week | month | all."""
+        now = int(time.time())
+        dt = datetime.fromtimestamp(now, tz=MYT)
+        midnight = int(dt.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+        if range_key == "day":
+            since = midnight
+        elif range_key == "week":
+            since = midnight - 6 * 86400
+        elif range_key == "month":
+            since = midnight - 29 * 86400
+        else:
+            since = 0
+
+        with self.connect() as conn:
+            if since:
+                logs = conn.execute(
+                    "SELECT * FROM trip_logs WHERE user_id = ? AND created_at >= ? ORDER BY created_at DESC",
+                    (user_id, since),
+                ).fetchall()
+            else:
+                logs = conn.execute(
+                    "SELECT * FROM trip_logs WHERE user_id = ? ORDER BY created_at DESC",
+                    (user_id,),
+                ).fetchall()
+        log_dicts = [dict(r) for r in logs]
+        caught = [l for l in log_dicts if l["outcome"] == "caught"]
+        waits = [float(l["wait_min"]) for l in caught if l["wait_min"] is not None]
+        wait_saved = [
+            float(l["estimated_saved_min"])
+            for l in caught
+            if l["estimated_saved_min"] is not None
+        ]
+        money = [
+            float(l["money_saved_rm"])
+            for l in caught
+            if l.get("money_saved_rm") is not None
+        ]
+        co2 = [
+            float(l["co2_saved_kg"])
+            for l in caught
+            if l.get("co2_saved_kg") is not None
+        ]
+        dist = [
+            float(l["distance_km"])
+            for l in caught
+            if l.get("distance_km") is not None
+        ]
+        total_co2 = round(sum(co2), 3) if co2 else 0.0
+        return {
+            "range": range_key,
+            "trips_count": len(log_dicts),
+            "caught_count": len(caught),
+            "total_wait_saved_min": round(sum(wait_saved), 1) if wait_saved else 0.0,
+            "avg_wait_min": round(sum(waits) / len(waits), 1) if waits else None,
+            "total_money_saved_rm": round(sum(money), 2) if money else 0.0,
+            "total_co2_saved_kg": total_co2,
+            "phone_charges_equiv": round(total_co2 / 0.0082) if total_co2 else 0,
+            "total_distance_km": round(sum(dist), 1) if dist else 0.0,
+            "recent_trips": log_dicts[:10],
+        }
+
+    # ------------------------------------------------------------------
+    # Safe rides (shareable live status, 4-hour TTL, zero PII)
+    # ------------------------------------------------------------------
+    def create_safe_ride(
+        self,
+        token: str,
+        route_short_name: str,
+        license_plate: str,
+        boarding_stop: str,
+        alighting_stop: str,
+        eta_arrival_myt: str,
+        eta_arrival_ts: int,
+        ttl_sec: int = 4 * 3600,
+    ) -> dict[str, Any]:
+        now = int(time.time())
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO safe_rides
+                    (token, route_short_name, license_plate, boarding_stop,
+                     alighting_stop, eta_arrival_myt, eta_arrival_ts, status,
+                     created_at, updated_at, expires_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)
+                """,
+                (
+                    token,
+                    route_short_name,
+                    license_plate,
+                    boarding_stop,
+                    alighting_stop,
+                    eta_arrival_myt,
+                    eta_arrival_ts,
+                    now,
+                    now,
+                    now + ttl_sec,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM safe_rides WHERE token = ?", (token,)
+            ).fetchone()
+        return dict(row)
+
+    def get_safe_ride(self, token: str) -> dict[str, Any] | None:
+        """Return the ride if it exists and has not expired, else None."""
+        now = int(time.time())
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM safe_rides WHERE token = ?", (token,)
+            ).fetchone()
+            if row is None:
+                return None
+            if row["expires_at"] is not None and row["expires_at"] < now:
+                # expired: mark ended and stop exposing it
+                conn.execute(
+                    "UPDATE safe_rides SET status = 'ended', updated_at = ? WHERE token = ?",
+                    (now, token),
+                )
+                return None
+        ride = dict(row)
+        ride["is_overdue"] = bool(
+            ride.get("status") == "active"
+            and ride.get("eta_arrival_ts") is not None
+            and now > ride["eta_arrival_ts"] + 900
+        )
+        return ride
+
+    def update_safe_ride(
+        self,
+        token: str,
+        status: str | None = None,
+        last_lat: float | None = None,
+        last_lon: float | None = None,
+    ) -> dict[str, Any] | None:
+        now = int(time.time())
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM safe_rides WHERE token = ?", (token,)
+            ).fetchone()
+            if row is None or (row["expires_at"] is not None and row["expires_at"] < now):
+                return None
+            if status is not None:
+                conn.execute(
+                    "UPDATE safe_rides SET status = ?, updated_at = ? WHERE token = ?",
+                    (status, now, token),
+                )
+            if last_lat is not None and last_lon is not None:
+                conn.execute(
+                    "UPDATE safe_rides SET last_lat = ?, last_lon = ?, updated_at = ? WHERE token = ?",
+                    (last_lat, last_lon, now, token),
+                )
+            row = conn.execute(
+                "SELECT * FROM safe_rides WHERE token = ?", (token,)
+            ).fetchone()
+        ride = dict(row)
+        ride["is_overdue"] = bool(
+            ride.get("status") == "active"
+            and ride.get("eta_arrival_ts") is not None
+            and now > ride["eta_arrival_ts"] + 900
+        )
+        return ride
+
+    def prune_expired_safe_rides(self) -> int:
+        now = int(time.time())
+        with self.connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM safe_rides WHERE expires_at < ?", (now - 86400,)
+            )
+        return cur.rowcount
 
     def get_usage_stats(self, user_id: str | None = None) -> dict[str, Any]:
         with self.connect() as conn:
