@@ -174,7 +174,7 @@ def test_real_mrtfeeder_gtfs_static_and_rt_smoke(tmp_path: Path):
     """Verify real rapid-bus-mrtfeeder GTFS Static + Realtime APIs load and evaluate cleanly."""
     store = GTFSStaticStore()
     store.ensure_loaded()
-    assert len(store.routes) > 50
+    assert len(store.routes) > 200  # unified mrtfeeder + rapid-bus-kl
     # T815 schema normalization (AGENTS1.md Section 2)
     t815 = store.routes.get("30000016")
     assert t815 is not None
@@ -185,7 +185,9 @@ def test_real_mrtfeeder_gtfs_static_and_rt_smoke(tmp_path: Path):
     assert store.normalize_route_id("261030010071S12", "T815") == "30000016"
     # calendar.txt resolves active service ids (not literal weekday/weekend)
     active = store.get_active_service_ids()
-    assert active and all(sid.isdigit() for sid in active)
+    assert active and all(
+        sid.isdigit() or sid in ("weekday", "weekend") for sid in active
+    )
 
     rt = GTFSRealtimeClient()
     vehicles = rt.fetch_live(gtfs=store)

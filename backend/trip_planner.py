@@ -118,11 +118,14 @@ class TripPlanner:
         dest_stop_id: str | None = None,
         dest_lat: float | None = None,
         dest_lon: float | None = None,
+        boarding_stop_id: str | None = None,
     ) -> dict[str, Any] | None:
         """Pick the (boarding occurrence, alighting occurrence) pair minimizing total trip time.
 
         Loop-aware: repeated stops on the route (e.g. PERPUSTAKAAN UM at seq #9 & #18)
         are tracked by (stop_sequence, stop_id) and the shorter loop direction wins.
+        When `boarding_stop_id` is provided (user clicked a stop on the map), restrict
+        boarding to that exact stop — still evaluating all its loop occurrences.
         """
         shapes = self.gtfs.route_shapes.get(route_id, [])
         if not shapes:
@@ -140,10 +143,16 @@ class TripPlanner:
         unique_stops: dict[str, OrderedStop] = {}
         for s in stops_on_shape:
             unique_stops.setdefault(s.stop_id, s)
-        nearest = sorted(
-            unique_stops.values(),
-            key=lambda s: haversine_m(user_lat, user_lon, s.lat, s.lon),
-        )[:MAX_BOARDING_CANDIDATES]
+        if boarding_stop_id:
+            # Manual stop lock: only the clicked stop (kept if it's on the shape)
+            if boarding_stop_id not in unique_stops:
+                return None
+            nearest = [unique_stops[boarding_stop_id]]
+        else:
+            nearest = sorted(
+                unique_stops.values(),
+                key=lambda s: haversine_m(user_lat, user_lon, s.lat, s.lon),
+            )[:MAX_BOARDING_CANDIDATES]
 
         walk_to_board: dict[str, dict[str, Any]] = {}
         for s in nearest:
@@ -389,7 +398,11 @@ class TripPlanner:
             )
         candidates.sort(key=lambda c: c["eta_ts"])
 
-        use_live = depart_is_now and any(
+        # Live-eligible: "now" OR any explicit time within 45 minutes of now
+        # (the UI time picker defaults to the current HH:MM, which must still
+        # match live/replay buses instead of falling to the timetable).
+        live_eligible = depart_is_now or abs(depart_ts - ts) <= 45 * 60
+        use_live = live_eligible and any(
             c["eta_ts"] >= depart_ts + 0.6 * walk_sec and not c["is_stale"]
             for c in candidates
         )
@@ -564,6 +577,7 @@ class TripPlanner:
         demo_mode: bool = False,
         replay_tick: int = 0,
         simulate_rain: bool = False,
+        boarding_stop_id: str | None = None,
         now_ts: int | None = None,
     ) -> dict[str, Any]:
         ts = now_ts or int(time.time())
@@ -575,6 +589,7 @@ class TripPlanner:
             dest_stop_id=dest_stop_id,
             dest_lat=dest_lat,
             dest_lon=dest_lon,
+            boarding_stop_id=boarding_stop_id,
         )
         if best is None:
             raise ValueError(f"No plannable shapes for route {route_id!r}")
@@ -594,7 +609,9 @@ class TripPlanner:
                 )
             except ValueError:
                 raise ValueError(f"Invalid depart_time {depart_time!r} (expected 'HH:MM')")
-            if dep_dt < dt_now - timedelta(minutes=1):
+            # Wrap to tomorrow ONLY when clearly in the past (>=5 min), so a
+            # time input pre-filled with the current HH:MM stays on TODAY.
+            if dep_dt < dt_now - timedelta(minutes=5):
                 dep_dt += timedelta(days=1)
             depart_ts = int(dep_dt.timestamp())
 

@@ -6,7 +6,7 @@
   <title>JomBas — Rapid KL Smart Commute Assistant</title>
   <meta
     name="description"
-    content="Proactive Rapid KL bus ETA and Leave-Now commute assistant combining live GTFS-RT GPS, walking time, KL rain adjustments, and headway history."
+    content="Proactive Rapid KL commute assistant: live bus tracking, exact leave times, and missed-bus rescue options for T815 and all Rapid KL routes."
   />
 
   <!-- Fonts: Transit signage typography -->
@@ -25,17 +25,14 @@
     crossorigin=""
   />
 
-  <link rel="stylesheet" href="/static/styles.css?v=3" />
+  <link rel="stylesheet" href="/static/styles.css?v=4" />
 </head>
 <body>
   <header class="topbar" role="banner">
     <div class="topbar-inner">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">JB</span>
-        <div class="brand-text">
-          <span class="brand-name">JomBas</span>
-          <span class="brand-sub">Rapid KL Leave-Now Assistant</span>
-        </div>
+        <span class="brand-name">JomBas</span>
       </div>
 
       <div class="topbar-controls">
@@ -58,14 +55,27 @@
           <span>Test Rain</span>
         </button>
 
-        <button
-          id="btn-refresh"
-          class="utility-btn"
-          type="button"
-          title="Refresh bus positions"
-        >
-          ↻ Refresh
-        </button>
+        <!-- Upper-right unified route selector -->
+        <div class="route-picker-wrap">
+          <button id="btn-route-picker" class="route-picker-btn" type="button" aria-haspopup="true" aria-expanded="false">
+            <span aria-hidden="true">🚌</span>
+            <span id="route-picker-label">T815</span>
+            <span aria-hidden="true">▾</span>
+          </button>
+          <div id="route-popover" class="route-popover is-hidden" role="menu" aria-label="Choose route">
+            <input
+              id="route-search"
+              type="search"
+              placeholder="Search route e.g. T815, T789, 783, Phileo…"
+              autocomplete="off"
+            />
+            <label class="route-live-filter">
+              <input id="chk-live-only" type="checkbox" />
+              <span>Live now</span>
+            </label>
+            <div id="route-list" class="route-list" role="listbox"></div>
+          </div>
+        </div>
       </div>
     </div>
   </header>
@@ -97,188 +107,112 @@
   </div>
 
   <main class="app-shell">
-    <!-- Left / Primary Commute Column -->
-    <section class="primary-col" aria-label="Commute decision and bus arrivals">
-      <!-- HERO: Trip Planner + Leave-Now Decision Card -->
-      <article id="hero-card" class="hero-card state-neutral" aria-live="polite">
-        <!-- Trip Planner Inputs: Where to go + When to go out -->
-        <div class="planner-panel" aria-label="Trip planner">
-          <div class="planner-row planner-dest-row">
-            <label class="planner-label" for="dest-search">Where are you going?</label>
-            <div class="dest-search-wrap">
-              <input
-                id="dest-search"
-                type="search"
-                placeholder="e.g. MRT Phileo Damansara, Perpustakaan UM, Fakulti Sains Komputer…"
-                autocomplete="off"
-              />
-              <button id="btn-clear-dest" class="dest-clear-btn is-hidden" type="button" title="Clear destination">×</button>
-              <div id="dest-results" class="dest-results is-hidden" role="listbox"></div>
-            </div>
-          </div>
-          <div class="planner-row planner-depart-row">
-            <span class="planner-label">When do you want to go out?</span>
-            <div class="depart-toggle" role="group" aria-label="Departure time">
-              <button id="btn-depart-now" class="depart-btn is-active" type="button">Leave Now</button>
-              <label class="depart-btn depart-at" for="depart-time-input">
-                <input id="depart-chk" type="checkbox" />
-                <span>Depart at</span>
-                <input id="depart-time-input" type="time" value="08:30" aria-label="Departure time (MYT)" />
-              </label>
-            </div>
-          </div>
+    <!-- 1. MAP — hero visual, top-center -->
+    <section class="map-panel" aria-label="Live bus map">
+      <div class="map-toolbar">
+        <div class="map-legend">
+          <span class="legend-item"><i class="dot dot-bus"></i> Bus</span>
+          <span class="legend-item"><i class="dot dot-stop"></i> Boarding Stop</span>
+          <span class="legend-item"><i class="dot dot-user"></i> You</span>
+          <span class="legend-item"><i class="dot dot-dest"></i> Destination</span>
         </div>
-
-        <div class="hero-top">
-          <div class="route-pill-row">
-            <span id="hero-route-code" class="route-pill">T815</span>
-            <div class="stop-heading">
-              <span class="stop-kicker">Boarding Stop</span>
-              <span id="hero-stop-name" class="stop-name">Loading stop…</span>
-            </div>
-          </div>
-          <div class="hero-meta-right">
-            <span id="hero-feed-status" class="feed-stamp mono-label">Syncing…</span>
-          </div>
-        </div>
-
-        <h1 id="hero-headline" class="hero-headline">Checking Rapid KL live feed…</h1>
-        <p id="hero-subtext" class="hero-subtext">
-          Snapping live bus GPS onto the route polyline and estimating your walk time.
-        </p>
-
-        <div id="hero-context-strip" class="hero-context mono-label is-hidden"></div>
-
-        <!-- Recommended plan + step-by-step itinerary -->
-        <div id="plan-summary" class="plan-summary is-hidden">
-          <div id="plan-itinerary" class="plan-itinerary"></div>
-          <div id="plan-nudge" class="plan-nudge is-hidden"></div>
-        </div>
-
-        <!-- Inline action bar inside Hero -->
-        <div class="hero-actions">
-          <button id="btn-missed-bus" class="secondary-action-btn" type="button">
-            Missed the bus?
-          </button>
-          <button id="btn-gps-locate" class="secondary-action-btn" type="button">
+        <div class="map-toolbar-actions">
+          <button id="btn-gps-locate" class="map-mini-btn" type="button">
             📍 Use my GPS
           </button>
-          <button id="btn-jump-live" class="secondary-action-btn is-hidden" type="button">
-            ⚡ Jump to active live route
-          </button>
-        </div>
-
-        <!-- Conditional Alerts: Bunching, Last Bus, Rain Umbrella -->
-        <div id="alert-stack" class="alert-stack"></div>
-
-        <!-- 3 Flat Breakdown Facts -->
-        <div class="fact-strip">
-          <div class="fact-item">
-            <span class="fact-label">Walk + Buffer</span>
-            <strong id="fact-walk" class="fact-value">—</strong>
-            <span id="fact-walk-sub" class="fact-sub">OSRM foot routing</span>
-          </div>
-          <div class="fact-item">
-            <span class="fact-label">KL Weather</span>
-            <strong id="fact-weather" class="fact-value">—</strong>
-            <span id="fact-weather-sub" class="fact-sub">Open-Meteo live</span>
-          </div>
-          <div class="fact-item">
-            <span class="fact-label">Route History</span>
-            <strong id="fact-history" class="fact-value">—</strong>
-            <span id="fact-history-sub" class="fact-sub">Observed stop passes</span>
-          </div>
-        </div>
-      </article>
-
-      <!-- MISSED-BUS RESCUE PANEL (auto-shows on too_late / long wait / no buses) -->
-      <section id="alternatives-panel" class="panel alternatives-panel is-hidden" aria-labelledby="heading-alt">
-        <div class="panel-header">
-          <h2 id="heading-alt" class="panel-title">Missed-Bus Rescue — Compare Your Options</h2>
-          <button id="btn-close-alt" class="alt-close-btn" type="button" title="Close">×</button>
-        </div>
-        <p id="alt-context" class="panel-desc">You just missed a bus. Here are 3 practical ways to still make it:</p>
-        <div id="alt-cards" class="alt-cards">
-          <div class="skeleton-row"></div>
-          <div class="skeleton-row"></div>
-        </div>
-        <p id="alt-dest-note" class="alt-dest-note is-hidden">
-          Enter a destination above to compare UM Shuttle &amp; Grab estimate.
-        </p>
-      </section>
-
-      <!-- UPCOMING BUSES -->
-      <section class="panel" aria-labelledby="heading-buses">
-        <div class="panel-header">
-          <h2 id="heading-buses" class="panel-title">Approaching Buses</h2>
-          <span id="buses-count-label" class="panel-meta mono-label">0 approaching</span>
-        </div>
-        <div id="bus-list" class="bus-list">
-          <div class="skeleton-row"></div>
-          <div class="skeleton-row"></div>
-        </div>
-      </section>
-    </section>
-
-    <!-- Right / Map & Route Picker Column -->
-    <section class="secondary-col" aria-label="Live map and route selection">
-      <!-- LIVE LEAFLET MAP -->
-      <section class="map-panel" aria-label="Live bus map">
-        <div class="map-toolbar">
-          <div class="map-legend">
-            <span class="legend-item"><i class="dot dot-bus"></i> Bus</span>
-            <span class="legend-item"><i class="dot dot-stop"></i> Boarding Stop</span>
-            <span class="legend-item"><i class="dot dot-user"></i> You (drag/click)</span>
-            <span class="legend-item"><i class="dot dot-dest"></i> Destination</span>
-          </div>
           <button id="btn-recenter" class="map-mini-btn" type="button">
             Recenter
           </button>
         </div>
-        <div id="map" class="map-canvas" role="application" aria-label="Interactive Rapid KL bus route map"></div>
-        <div class="map-footer">
-          <span id="user-coord-hint" class="mono-label">
-            Tip: Click anywhere on the map to set your starting point (no GPS permission required).
-          </span>
-        </div>
-      </section>
+      </div>
+      <div id="map" class="map-canvas" role="application" aria-label="Interactive Rapid KL bus route map"></div>
+      <div class="map-footer">
+        <span id="user-coord-hint" class="mono-label">
+          Tip: Click anywhere on the map to set your starting point.
+        </span>
+      </div>
+    </section>
 
-      <!-- COMMUTE ROUTE & STOP PICKER -->
-      <section class="panel" aria-labelledby="heading-picker">
-        <div class="panel-header">
-          <h2 id="heading-picker" class="panel-title">Choose Rapid KL Commute</h2>
-          <span id="live-fleet-summary" class="panel-meta mono-label">Checking fleet…</span>
-        </div>
-
-        <div class="preset-label">Quick KL Commute Presets</div>
-        <div id="preset-chips" class="preset-chips"></div>
-
-        <div class="picker-grid">
-          <div class="field-group">
-            <label for="route-search">Search Rapid KL Route (90+ MRT feeder routes)</label>
-            <div class="search-row">
-              <input
-                id="route-search"
-                type="search"
-                placeholder="Filter e.g. T815, T807, Phileo, Universiti Malaya…"
-                autocomplete="off"
-              />
-              <label class="checkbox-pill">
-                <input id="chk-live-only" type="checkbox" />
-                <span>Live now</span>
-              </label>
-            </div>
-            <select id="select-route" size="1" aria-label="Select Rapid KL route"></select>
-          </div>
-
-          <div class="field-group">
-            <label for="select-stop">Boarding Bus Stop</label>
-            <select id="select-stop" aria-label="Select boarding bus stop"></select>
+    <!-- 2. TRIP PLANNER & LEAVE SUMMARY -->
+    <section class="trip-card" aria-label="Trip planner and leave summary">
+      <div class="planner-grid">
+        <div class="field-group">
+          <label class="planner-label" for="dest-search">Where are you going?</label>
+          <div class="dest-search-wrap">
+            <input
+              id="dest-search"
+              type="search"
+              placeholder="e.g. MRT Phileo Damansara, Perpustakaan UM…"
+              autocomplete="off"
+            />
+            <button id="btn-clear-dest" class="dest-clear-btn is-hidden" type="button" title="Clear destination">×</button>
+            <div id="dest-results" class="dest-results is-hidden" role="listbox"></div>
           </div>
         </div>
-      </section>
+
+        <div class="field-group">
+          <label class="planner-label" for="depart-time-input">When do you want to go out?</label>
+          <input id="depart-time-input" type="time" value="08:30" aria-label="Departure time (MYT)" />
+        </div>
+      </div>
+
+      <!-- Clean leave-time readout -->
+      <div class="leave-readout">
+        <div class="leave-row">
+          <span class="leave-key">Time Leave :</span>
+          <span id="leave-time-value" class="leave-value">—</span>
+          <span id="leave-time-badge" class="tag tag-live is-hidden">Live GPS</span>
+        </div>
+        <div class="leave-row">
+          <span class="leave-key">Boarding Stop :</span>
+          <span id="boarding-stop-value" class="leave-value">Detecting…</span>
+          <button id="btn-reset-stop" class="reset-stop-link is-hidden" type="button">Reset to auto</button>
+        </div>
+      </div>
+
+      <!-- Compact itinerary + nudge -->
+      <div id="plan-itinerary" class="plan-itinerary"></div>
+      <div id="plan-nudge" class="plan-nudge is-hidden"></div>
+
+      <!-- Action row -->
+      <div class="hero-actions">
+        <button id="btn-missed-bus" class="primary-action-btn" type="button">
+          Missed the bus?
+        </button>
+        <button id="btn-jump-live" class="secondary-action-btn is-hidden" type="button">
+          ⚡ Jump to active live route
+        </button>
+      </div>
+    </section>
+
+    <!-- 3. COMPACT APPROACHING BUSES -->
+    <section class="panel" aria-labelledby="heading-buses">
+      <div class="panel-header">
+        <h2 id="heading-buses" class="panel-title">Approaching Buses</h2>
+        <span id="buses-count-label" class="panel-meta mono-label">0 approaching</span>
+      </div>
+      <div id="bus-list" class="bus-list">
+        <div class="skeleton-row"></div>
+        <div class="skeleton-row"></div>
+      </div>
     </section>
   </main>
+
+  <!-- Missed-Bus Rescue Modal -->
+  <div id="alt-backdrop" class="alt-backdrop is-hidden"></div>
+  <div id="alternatives-modal" class="alternatives-modal is-hidden" role="dialog" aria-modal="true" aria-labelledby="heading-alt">
+    <div class="panel-header">
+      <h2 id="heading-alt" class="panel-title">Missed-Bus Rescue — Compare Your Options</h2>
+      <button id="btn-close-alt" class="alt-close-btn" type="button" title="Close (Esc)">×</button>
+    </div>
+    <p id="alt-context" class="panel-desc">You just missed a bus. Here are 3 practical ways to still make it:</p>
+    <div id="alt-cards" class="alt-cards">
+      <div class="skeleton-row"></div>
+    </div>
+    <p id="alt-dest-note" class="alt-dest-note is-hidden">
+      Enter a destination above to compare UM Shuttle &amp; Grab estimate.
+    </p>
+  </div>
 
   <footer class="footer">
     <div class="footer-inner">
@@ -296,6 +230,6 @@
     integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
     crossorigin=""
   ></script>
-  <script src="/static/app.js?v=3"></script>
+  <script src="/static/app.js?v=4"></script>
 </body>
 </html>

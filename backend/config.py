@@ -14,6 +14,14 @@ load_dotenv(REPO_ROOT / ".env")
 MYT = timezone(timedelta(hours=8), name="MYT")
 
 GTFS_CATEGORY = os.getenv("GTFS_CATEGORY", "rapid-bus-mrtfeeder")
+# Unified multi-feed: users pick T815 (MRT feeder) AND T789/783/750 (Rapid KL bus)
+# from the same route selector. GTFS_CATEGORY stays for backward compatibility
+# (default route 30000016 / T815).
+_default_categories = ["rapid-bus-mrtfeeder", "rapid-bus-kl"]
+if os.getenv("GTFS_CATEGORIES"):
+    GTFS_CATEGORIES = [c.strip() for c in os.getenv("GTFS_CATEGORIES").split(",") if c.strip()]
+else:
+    GTFS_CATEGORIES = _default_categories
 GTFS_STATIC_URL = (
     f"https://api.data.gov.my/gtfs-static/prasarana?category={GTFS_CATEGORY}"
 )
@@ -28,6 +36,14 @@ DATA_DIR = REPO_ROOT / "backend" / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 GTFS_CACHE_DIR = DATA_DIR / "gtfs_static_cache"
 GTFS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def gtfs_static_url(category: str) -> str:
+    return f"https://api.data.gov.my/gtfs-static/prasarana?category={category}"
+
+
+def gtfs_realtime_url(category: str) -> str:
+    return f"https://api.data.gov.my/gtfs-realtime/vehicle-position/prasarana?category={category}"
 
 _db_path_env = os.getenv("DATABASE_PATH", "backend/data/jombas.db")
 DATABASE_PATH = (

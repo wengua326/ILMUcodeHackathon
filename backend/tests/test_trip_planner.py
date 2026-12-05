@@ -83,7 +83,9 @@ def test_mrtfeeder_calendar_resolves_service_ids(mrtfeeder_store):
     """calendar.txt numeric service_ids resolve for today (MYT), enabling timetable lookups."""
     active = mrtfeeder_store.get_active_service_ids()
     assert active, "no active service ids resolved from calendar.txt"
-    assert all(sid.isdigit() for sid in active), "mrtfeeder service ids are numeric"
+    assert all(
+        sid.isdigit() or sid in ("weekday", "weekend") for sid in active
+    ), "numeric mrtfeeder ids (+ literal weekday/weekend for rapid-bus-kl)"
     # T815 must have scheduled times under at least one active service
     t815 = mrtfeeder_store.scheduled_times_by_seq
     found = any(

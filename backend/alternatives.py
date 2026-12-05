@@ -101,6 +101,7 @@ class AlternativesEngine:
         demo_mode: bool = False,
         replay_tick: int = 0,
         simulate_rain: bool = False,
+        boarding_stop_id: str | None = None,
         now_ts: int | None = None,
     ) -> dict[str, Any]:
         ts = now_ts or int(time.time())
@@ -127,7 +128,9 @@ class AlternativesEngine:
                 dep_dt = dt_now.replace(hour=int(hh), minute=int(mm), second=0, microsecond=0)
             except ValueError:
                 raise ValueError(f"Invalid depart_time {depart_time!r} (expected 'HH:MM')")
-            if dep_dt < dt_now - timedelta(minutes=1):
+            # Wrap to tomorrow ONLY when clearly in the past (>=5 min) so a
+            # time input pre-filled with the current HH:MM stays on TODAY.
+            if dep_dt < dt_now - timedelta(minutes=5):
                 dep_dt += timedelta(days=1)
             depart_ts = int(dep_dt.timestamp())
 
@@ -147,6 +150,7 @@ class AlternativesEngine:
             missed_trip_id=missed_trip_id,
             demo_mode=demo_mode,
             replay_tick=replay_tick,
+            boarding_stop_id=boarding_stop_id,
             weather_info=weather_info,
             now_ts=ts,
         )
@@ -201,6 +205,7 @@ class AlternativesEngine:
         missed_trip_id: str | None,
         demo_mode: bool,
         replay_tick: int,
+        boarding_stop_id: str | None,
         weather_info: dict[str, Any],
         now_ts: int,
     ) -> dict[str, Any]:
@@ -212,6 +217,7 @@ class AlternativesEngine:
                 dest_stop_id=dest_stop_id,
                 dest_lat=dest_lat,
                 dest_lon=dest_lon,
+                boarding_stop_id=boarding_stop_id,
             )
         except Exception as exc:
             logger.warning("alternatives: find_best_plan failed: %s", exc)

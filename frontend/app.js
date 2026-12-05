@@ -1,7 +1,7 @@
 /* ==========================================================================
    JomBas — Frontend Commute Controller & Interactive Leaflet Map
-   Trip Planner: destination search, departure time, loop-aware boarding stop,
-   road-following walking polylines.
+   Sprint 4: map-first single-column UI, unified route selector popover,
+   time-picker departures, manual boarding-stop lock, rescue modal.
    ========================================================================== */
 
 (() => {
@@ -16,21 +16,20 @@
     simulateRain: false,
     // Trip planner state
     destination: null, // {type: 'stop'|'place', stop_id?, lat?, lon?, name}
-    departMode: "now", // 'now' | 'at'
-    departTime: "08:30",
+    departTime: null, // set to current MYT HH:MM on load
+    manualBoardingStopId: null, // set when the user clicks a stop dot
     activePresetId: null,
     // Missed-Bus Rescue state
-    altPanelOpen: false,
-    altPanelAutoShown: false,
+    altModalOpen: false,
     lastAltResponse: null,
     routes: [],
-    presets: [],
     stops: [],
     lastEtaResponse: null,
     lastPlanResponse: null,
     autoPollTimer: null,
     replayTimer: null,
     destSearchTimer: null,
+    routePopoverOpen: false,
     hasFitBoundsForRoute: null,
   };
 
@@ -54,7 +53,13 @@
   async function init() {
     initMap();
     bindEvents();
-    await Promise.all([loadPresets(), loadRoutes()]);
+    // Depart-time defaults to the current MYT HH:MM
+    const now = new Date();
+    const mytNow = new Date(now.getTime() + (8 * 60 + now.getTimezoneOffset()) * 60000);
+    state.departTime = `${String(mytNow.getHours()).padStart(2, "0")}:${String(mytNow.getMinutes()).padStart(2, "0")}`;
+    $("depart-time-input").value = state.departTime;
+
+    await loadRoutes();
     await selectRoute(state.routeId, state.stopId);
     startAutoRefresh();
   }
@@ -95,46 +100,28 @@
       refreshEta();
     });
 
-    $("btn-refresh").addEventListener("click", () => refreshEta());
-
-    $("btn-replay-play").addEventListener("click", () => {
-      state.replayPlaying = !state.replayPlaying;
-      $("btn-replay-play").textContent = state.replayPlaying ? "⏸ Pause" : "▶ Play";
+    // Route selector popover
+    $("btn-route-picker").addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleRoutePopover(!state.routePopoverOpen);
     });
-
-    $("replay-scrubber").addEventListener("input", (e) => {
-      state.replayTick = Number(e.target.value);
-      updateReplayTickLabel();
-      refreshEta();
+    $("route-search").addEventListener("input", renderRouteList);
+    $("route-search").addEventListener("click", (e) => e.stopPropagation());
+    $("chk-live-only").addEventListener("change", renderRouteList);
+    document.addEventListener("click", (e) => {
+      if (state.routePopoverOpen && !e.target.closest(".route-picker-wrap")) {
+        toggleRoutePopover(false);
+      }
     });
-
-    $("btn-gps-locate").addEventListener("click", requestUserGPS);
-    $("btn-recenter").addEventListener("click", recenterMap);
-    $("btn-jump-live").addEventListener("click", jumpToActiveLiveRoute);
-    $("btn-missed-bus").addEventListener("click", toggleAlternativesPanel);
-    $("btn-close-alt").addEventListener("click", () => setAlternativesPanel(false, true));
-
-    $("route-search").addEventListener("input", renderRouteSelect);
-    $("chk-live-only").addEventListener("change", renderRouteSelect);
-
-    $("select-route").addEventListener("change", async (e) => {
-      const rid = e.target.value;
-      if (rid) {
-        state.hasFitBoundsForRoute = null;
-        await selectRoute(rid, null);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        if (state.routePopoverOpen) toggleRoutePopover(false);
+        if (state.altModalOpen) setAltModal(false);
+        hideDestResults();
       }
     });
 
-    $("select-stop").addEventListener("change", (e) => {
-      const sid = e.target.value;
-      if (sid) {
-        state.stopId = sid;
-        highlightTargetStop();
-        refreshEta();
-      }
-    });
-
-    // --- Trip planner: destination search ---
+    // Destination search
     $("dest-search").addEventListener("input", (e) => {
       const q = e.target.value.trim();
       if (state.destination && state.destination.sourceInput !== q) {
@@ -154,30 +141,53 @@
       $("dest-search").focus();
     });
 
-    // --- Trip planner: departure time ---
-    $("btn-depart-now").addEventListener("click", () => setDepartMode("now"));
-    $("depart-chk").addEventListener("change", (e) => {
-      setDepartMode(e.target.checked ? "at" : "now");
-    });
+    // Depart time: single time picker — changes immediately re-plan
     $("depart-time-input").addEventListener("change", (e) => {
       if (e.target.value) {
         state.departTime = e.target.value;
-        setDepartMode("at");
+        refreshEta();
       }
+    });
+
+    // Missed-bus rescue modal
+    $("btn-missed-bus").addEventListener("click", () => setAltModal(!state.altModalOpen));
+    $("btn-close-alt").addEventListener("click", () => setAltModal(false));
+    $("alt-backdrop").addEventListener("click", () => setAltModal(false));
+
+    // Reset boarding stop to auto
+    $("btn-reset-stop").addEventListener("click", () => {
+      state.manualBoardingStopId = null;
+      $("btn-reset-stop").classList.add("is-hidden");
+      refreshEta();
+    });
+
+    // Map toolbar
+    $("btn-gps-locate").addEventListener("click", requestUserGPS);
+    $("btn-recenter").addEventListener("click", recenterMap);
+    $("btn-jump-live").addEventListener("click", jumpToActiveLiveRoute);
+
+    // Replay controls
+    $("btn-replay-play").addEventListener("click", () => {
+      state.replayPlaying = !state.replayPlaying;
+      $("btn-replay-play").textContent = state.replayPlaying ? "⏸ Pause" : "▶ Play";
+    });
+    $("replay-scrubber").addEventListener("input", (e) => {
+      state.replayTick = Number(e.target.value);
+      updateReplayTickLabel();
+      refreshEta();
     });
   }
 
   // ------------------------------------------------------------------------
-  // Data Loading
+  // Route selector popover (unified ~230 Rapid KL + MRT Feeder routes)
   // ------------------------------------------------------------------------
-  async function loadPresets() {
-    try {
-      const res = await fetch("/api/presets");
-      const data = await res.json();
-      state.presets = data.presets || [];
-      renderPresetChips();
-    } catch (err) {
-      console.error("Failed to load presets", err);
+  function toggleRoutePopover(open) {
+    state.routePopoverOpen = open;
+    $("route-popover").classList.toggle("is-hidden", !open);
+    $("btn-route-picker").setAttribute("aria-expanded", String(open));
+    if (open) {
+      renderRouteList();
+      $("route-search").focus();
     }
   }
 
@@ -186,22 +196,66 @@
       const res = await fetch("/api/routes");
       const data = await res.json();
       state.routes = data.routes || [];
-      const activeRoutes = state.routes.filter((r) => r.live_bus_count > 0);
-      const totalBuses = activeRoutes.reduce((acc, r) => acc + r.live_bus_count, 0);
-      $("live-fleet-summary").textContent =
-        totalBuses > 0
-          ? `${totalBuses} live buses on ${activeRoutes.length} routes`
-          : "Off-hours (0 live buses)";
-      renderRouteSelect();
+      updateRoutePickerLabel();
     } catch (err) {
       console.error("Failed to load routes", err);
-      $("live-fleet-summary").textContent = "Route list error";
     }
   }
 
+  function updateRoutePickerLabel() {
+    const r = state.routes.find((x) => x.route_id === state.routeId);
+    $("route-picker-label").textContent = r ? r.route_short_name : state.routeId;
+  }
+
+  function renderRouteList() {
+    const q = ($("route-search").value || "").trim().toLowerCase();
+    const liveOnly = $("chk-live-only").checked;
+    const list = $("route-list");
+    const filtered = state.routes.filter((r) => {
+      if (liveOnly && r.live_bus_count === 0) return false;
+      if (!q) return true;
+      return `${r.route_id} ${r.route_short_name} ${r.route_long_name}`.toLowerCase().includes(q);
+    });
+
+    list.innerHTML = "";
+    if (!filtered.length) {
+      list.innerHTML = '<div class="route-list-empty">No matching routes</div>';
+      return;
+    }
+
+    filtered.slice(0, 80).forEach((r) => {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = `route-list-item ${r.route_id === state.routeId ? "is-selected" : ""}`;
+      item.setAttribute("role", "option");
+      const liveTag = r.live_bus_count > 0 ? `<span class="route-live-count has-live">${r.live_bus_count} live</span>` : "";
+      item.innerHTML = `
+        <span class="route-item-code">${escapeHtml(r.route_short_name)}</span>
+        <span class="route-item-name">${escapeHtml(r.route_long_name)}</span>
+        ${liveTag}
+      `;
+      item.addEventListener("click", async () => {
+        if (r.route_id === state.routeId) {
+          toggleRoutePopover(false);
+          return;
+        }
+        toggleRoutePopover(false);
+        state.manualBoardingStopId = null;
+        $("btn-reset-stop").classList.add("is-hidden");
+        state.routeId = r.route_id;
+        updateRoutePickerLabel();
+        await selectRoute(r.route_id, null);
+      });
+      list.appendChild(item);
+    });
+  }
+
+  // ------------------------------------------------------------------------
+  // Route & stop data
+  // ------------------------------------------------------------------------
   async function selectRoute(routeId, preferredStopId) {
     state.routeId = routeId;
-    renderPresetChips();
+    updateRoutePickerLabel();
 
     try {
       const [stopsRes, shapeRes] = await Promise.all([
@@ -212,7 +266,9 @@
       const shapeData = await shapeRes.json();
 
       state.stops = stopsData.stops || [];
-      renderStopSelect(preferredStopId);
+      if (!state.manualBoardingStopId) {
+        renderStopAuto(stopsData.stops || [], preferredStopId);
+      }
       drawRouteGeometry(shapeData.shapes || []);
       highlightTargetStop();
       await refreshEta();
@@ -222,15 +278,29 @@
     }
   }
 
+  function renderStopAuto(stops, preferredStopId) {
+    if (!stops.length) return;
+    let chosen = preferredStopId;
+    if (!chosen || !stops.some((s) => s.stop_id === chosen)) {
+      chosen = stops[Math.min(stops.length - 1, Math.floor(stops.length * 0.45))].stop_id;
+    }
+    state.stopId = chosen;
+  }
+
+  // ------------------------------------------------------------------------
+  // Data refresh
+  // ------------------------------------------------------------------------
   async function refreshEta() {
     if (!state.routeId || !state.stopId) return;
     try {
-      // Fetch the plan first: it auto-detects the best boarding stop for the
-      // user's location, so /api/eta should use the resolved stop (not a stale one).
       const planRes = await fetchPlan();
-      if (planRes && planRes.boarding_stop && planRes.boarding_stop.stop_id !== state.stopId) {
+      if (planRes && planRes.boarding_stop) {
+        if (state.manualBoardingStopId && planRes.boarding_stop.stop_id !== state.manualBoardingStopId) {
+          // manual lock didn't resolve on this shape — fall back silently
+          state.manualBoardingStopId = null;
+          $("btn-reset-stop").classList.add("is-hidden");
+        }
         state.stopId = planRes.boarding_stop.stop_id;
-        $("select-stop").value = planRes.boarding_stop.stop_id;
       }
 
       const params = new URLSearchParams({
@@ -253,19 +323,21 @@
         renderPlan(planRes);
       } else {
         state.lastPlanResponse = null;
-        $("plan-summary").classList.add("is-hidden");
+        $("plan-itinerary").innerHTML = "";
+        $("plan-nudge").classList.add("is-hidden");
       }
-      // Missed-Bus Rescue: auto-show on too_late / long wait / no buses;
-      // keep the panel fresh while it is open
-      maybeAutoShowAlternatives(data, planRes);
-      if (state.altPanelOpen) refreshAlternatives();
+      // Subtle amber highlight on Missed-the-bus (never auto-open a modal)
+      const shouldHighlight =
+        data.decision?.state === "too_late" ||
+        (planRes?.match?.stop_wait_min ?? 0) > 20 ||
+        (data.upcoming_buses || []).length === 0;
+      $("btn-missed-bus").classList.toggle("is-attention", shouldHighlight);
+
+      if (state.altModalOpen) refreshAlternatives();
     } catch (err) {
       if (err && err.message && /HTTP \d+/.test(err.message)) {
-        // Server responded with an error status (e.g. HTTP 404 unknown route) —
-        // the backend is reachable; the request itself was rejected.
         console.error(`ETA HTTP error: ${err.message} for route ${state.routeId}`);
       } else if (err instanceof TypeError) {
-        // fetch() throws TypeError on network failure / timeout — server unreachable.
         console.error("ETA network error: server unreachable or timed out", err);
       } else {
         console.error("ETA fetch error", err);
@@ -279,7 +351,7 @@
       route_id: state.routeId,
       user_lat: String(state.userLat),
       user_lon: String(state.userLon),
-      depart_time: state.departMode === "now" ? "now" : state.departTime,
+      depart_time: state.departTime || "now",
       demo_mode: String(state.demoMode),
       replay_tick: String(state.replayTick),
       simulate_rain: String(state.simulateRain),
@@ -293,17 +365,19 @@
         if (state.destination.name) params.set("dest_name", state.destination.name);
       }
     }
+    if (state.manualBoardingStopId) {
+      params.set("boarding_stop_id", state.manualBoardingStopId);
+    }
     return fetch(`/api/plan?${params.toString()}`)
       .then((res) => (res.ok ? res.json() : null))
       .catch(() => null);
   }
 
   // ------------------------------------------------------------------------
-  // Destination search (route stops + Nominatim geocoding)
+  // Destination search (route stops + landmarks + Nominatim geocode)
   // ------------------------------------------------------------------------
   async function searchDestinations(q) {
     const qLower = q.toLowerCase();
-    // 1. Instant local matches from this route's stops
     const localMatches = state.stops
       .filter((s) => s.stop_name.toLowerCase().includes(qLower))
       .slice(0, 4)
@@ -316,7 +390,6 @@
         lon: s.lon,
       }));
 
-    // 2. Popular landmark aliases (aligned with T815 stop locations)
     const landmarks = [
       { name: "MRT Phileo Damansara", lat: 3.129, lon: 101.6435 },
       { name: "Fakulti Sains Komputer UM", lat: 3.1282, lon: 101.6512 },
@@ -325,7 +398,6 @@
       { name: "Kolej Kediaman 1 / 4 / 5 / 10 UM", lat: 3.1252, lon: 101.6566 },
       { name: "Eastin Hotel", lat: 3.1283, lon: 101.6429 },
       { name: "MAHSA University", lat: 3.1197, lon: 101.6428 },
-      { name: "UIA PJ (Tiara Damansara)", lat: 3.1268, lon: 101.6378 },
       { name: "Tiara Damansara", lat: 3.1268, lon: 101.6378 },
     ];
     const landmarkMatches = landmarks
@@ -333,7 +405,6 @@
       .slice(0, 2)
       .map((l) => ({ type: "place", name: l.name, sub: "Popular landmark", lat: l.lat, lon: l.lon }));
 
-    // 3. Free-text geocode via backend Nominatim proxy (KL/PJ bounded)
     let geoMatches = [];
     try {
       const res = await fetch(`/api/geocode?q=${encodeURIComponent(q)}&limit=5`);
@@ -353,7 +424,6 @@
 
     const seen = new Set();
     const results = [...localMatches, ...landmarkMatches, ...geoMatches]
-      .filter((r) => (r.type === "stop" ? true : true))
       .filter((r) => {
         const key = `${r.name}|${r.lat}`;
         if (seen.has(key)) return false;
@@ -407,7 +477,7 @@
       destMarker = null;
     }
     walkFromAlightLayer.clearLayers();
-    $("plan-summary").classList.add("is-hidden");
+    $("plan-itinerary").innerHTML = "";
     if (refocus) refreshEta();
   }
 
@@ -430,239 +500,94 @@
   }
 
   // ------------------------------------------------------------------------
-  // Departure time controls
-  // ------------------------------------------------------------------------
-  function setDepartMode(mode) {
-    state.departMode = mode;
-    $("btn-depart-now").classList.toggle("is-active", mode === "now");
-    $("depart-chk").checked = mode === "at";
-    $("depart-time-input").disabled = mode !== "at";
-    refreshEta();
-  }
-
-  // ------------------------------------------------------------------------
   // Rendering
   // ------------------------------------------------------------------------
-  function renderPresetChips() {
-    const container = $("preset-chips");
-    container.innerHTML = "";
-    state.presets.forEach((p) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      // All T815 presets share a route_id; highlight by preset id, not route match
-      btn.className = `preset-chip ${state.activePresetId === p.id ? "is-selected" : ""}`;
-      const liveBadgeClass = p.live_bus_count > 0 ? "preset-live-count has-live" : "preset-live-count";
-      btn.innerHTML = `
-        <span>${escapeHtml(p.route_short_name)} · ${escapeHtml(p.stop_name.split(" ").slice(0, 3).join(" "))}</span>
-        <span class="${liveBadgeClass}">${p.live_bus_count} live</span>
-      `;
-      btn.addEventListener("click", async () => {
-        state.activePresetId = p.id;
-        state.userLat = p.user_lat;
-        state.userLon = p.user_lon;
-        state.hasFitBoundsForRoute = null;
-        $("select-route").value = p.route_id;
-        await selectRoute(p.route_id, p.stop_id);
-      });
-      container.appendChild(btn);
-    });
-  }
-
-  function renderRouteSelect() {
-    const q = ($("route-search").value || "").trim().toLowerCase();
-    const liveOnly = $("chk-live-only").checked;
-    const select = $("select-route");
-
-    const filtered = state.routes.filter((r) => {
-      if (liveOnly && r.live_bus_count === 0) return false;
-      if (!q) return true;
-      return `${r.route_id} ${r.route_short_name} ${r.route_long_name}`.toLowerCase().includes(q);
-    });
-
-    select.innerHTML = "";
-    if (!filtered.length) {
-      const opt = document.createElement("option");
-      opt.value = "";
-      opt.textContent = "No matching routes (try unchecking 'Live now')";
-      select.appendChild(opt);
-      return;
-    }
-
-    filtered.forEach((r) => {
-      const opt = document.createElement("option");
-      opt.value = r.route_id;
-      const liveTag = r.live_bus_count > 0 ? ` [${r.live_bus_count} live]` : "";
-      opt.textContent = `${r.route_short_name} — ${r.route_long_name}${liveTag}`;
-      if (r.route_id === state.routeId) opt.selected = true;
-      select.appendChild(opt);
-    });
-  }
-
-  function renderStopSelect(preferredStopId) {
-    const select = $("select-stop");
-    select.innerHTML = "";
-    if (!state.stops.length) {
-      const opt = document.createElement("option");
-      opt.value = "";
-      opt.textContent = "No stops found for this route";
-      select.appendChild(opt);
-      return;
-    }
-
-    let chosen = preferredStopId;
-    if (!chosen || !state.stops.some((s) => s.stop_id === chosen)) {
-      chosen = state.stops[Math.min(state.stops.length - 1, Math.floor(state.stops.length * 0.45))].stop_id;
-    }
-    state.stopId = chosen;
-
-    const stopObj = state.stops.find((s) => s.stop_id === chosen);
-    if (stopObj && distanceMeters(state.userLat, state.userLon, stopObj.lat, stopObj.lon) > 2500) {
-      state.userLat = Number((stopObj.lat - 0.0018).toFixed(5));
-      state.userLon = Number((stopObj.lon - 0.0014).toFixed(5));
-    }
-
-    state.stops.forEach((s) => {
-      const opt = document.createElement("option");
-      opt.value = s.stop_id;
-      opt.textContent = `#${s.stop_sequence} · ${s.stop_name} (${s.direction_label})`;
-      if (s.stop_id === chosen) opt.selected = true;
-      select.appendChild(opt);
-    });
-  }
-
   function renderEtaResponse(data) {
-    const hero = $("hero-card");
     const dec = data.decision;
-    const walk = data.walking;
-    const weather = data.weather;
-    const history = data.history;
+    $("buses-count-label").textContent = `${(data.upcoming_buses || []).length} approaching`;
 
-    hero.className = "hero-card";
-    if (dec.state === "leave_now") {
-      hero.classList.add("state-leave_now");
-    } else if (dec.severity === "emerald") {
-      hero.classList.add("state-emerald");
-    } else if (dec.severity === "amber") {
-      hero.classList.add("state-amber");
-    } else if (dec.severity === "red") {
-      hero.classList.add("state-red");
-    }
+    // Feed freshness in the map footer
+    $("user-coord-hint").textContent =
+      (data.mode === "replay" ? "REPLAY MODE · " : "") +
+      `LIVE · ${data.generated_at_myt} · Tip: Click the map to set your starting point.`;
 
-    $("hero-route-code").textContent = data.route.route_short_name;
-    $("hero-stop-name").textContent = data.stop.stop_name;
-    $("hero-feed-status").textContent =
-      data.mode === "replay" ? "REPLAY · PEAK HR" : `LIVE · ${data.generated_at_myt}`;
-
-    // With a destination set, the plan headline replaces the raw decision headline
-    const hasPlan = state.lastPlanResponse !== null;
-    $("hero-headline").textContent = hasPlan ? state.lastPlanResponse.headline : dec.headline;
-    $("hero-subtext").textContent = hasPlan ? state.lastPlanResponse.reason : dec.subtext;
-
-    const primaryBus = (data.upcoming_buses || []).find((b) => !b.is_stale) || data.upcoming_buses[0];
-    const ctxEl = $("hero-context-strip");
-    if (primaryBus) {
-      ctxEl.textContent = `${primaryBus.license_plate} · ${primaryBus.context_line}`;
-      ctxEl.classList.remove("is-hidden");
-    } else {
-      ctxEl.classList.add("is-hidden");
-    }
-
-    // Show "Jump to active live route" button if current route has 0 live buses while other KL routes are active
     const anyLiveRoute = state.routes.find((r) => r.live_bus_count > 0 && r.route_id !== state.routeId);
     $("btn-jump-live").classList.toggle(
       "is-hidden",
-      !(data.mode === "live" && data.upcoming_buses.length === 0 && Boolean(anyLiveRoute))
+      !(data.mode === "live" && (data.upcoming_buses || []).length === 0 && Boolean(anyLiveRoute))
     );
 
-    // Breakdown strip
-    const walkExtra = weather.is_raining ? " (rain adjusted)" : "";
-    $("fact-walk").textContent = `~${walk.adjusted_walk_min} min walk + 2 min buffer`;
-    $("fact-walk-sub").textContent = `${walk.distance_m} m via ${walk.source}${walkExtra}`;
-
-    const tempStr = weather.temperature_c !== null ? `${weather.temperature_c}°C · ` : "";
-    $("fact-weather").textContent = weather.umbrella_alert
-      ? `☔ ${weather.condition}`
-      : `🌤 ${weather.condition}`;
-    $("fact-weather-sub").textContent = `${tempStr}${weather.advisory}`;
-
-    $("fact-history").textContent = history.has_sufficient_history
-      ? `~${history.median_headway_min} min gap`
-      : "Collecting history";
-    $("fact-history-sub").textContent = history.summary;
-
-    // Alert stack
-    const alertStack = $("alert-stack");
-    alertStack.innerHTML = "";
-    if (weather.umbrella_alert) {
-      addAlertBanner(alertStack, "is-rain", `☔ ${weather.advisory}`);
-    }
-    if (data.bunching_alert) {
-      addAlertBanner(
-        alertStack,
-        data.bunching_alert.type === "bunching" ? "is-danger" : "is-warn",
-        `⚠ ${data.bunching_alert.message}`
-      );
-    }
-    if (data.last_bus && data.last_bus.warn_last_bus) {
-      addAlertBanner(
-        alertStack,
-        "is-warn",
-        `🌙 Last-bus warning: Final scheduled Route ${data.route.route_short_name} bus at this stop is ~${data.last_bus.last_bus_time} MYT.`
-      );
-    }
-
-    // Approaching buses list
     renderBusList(data);
   }
 
   function renderPlan(plan) {
-    const summary = $("plan-summary");
-    const itineraryBox = $("plan-itinerary");
-    const nudgeEl = $("plan-nudge");
     const match = plan.match || {};
 
+    // Time Leave readout
+    const leaveValue = $("leave-time-value");
+    const leaveBadge = $("leave-time-badge");
+    if (match.optimal_leave_myt) {
+      leaveValue.textContent = match.optimal_leave_myt;
+    } else if (match.bus_arrival_myt) {
+      leaveValue.textContent = match.bus_arrival_myt;
+    } else {
+      leaveValue.textContent = "—";
+    }
+    const matchType = match.match_type || "";
+    if (matchType === "Live GPS") {
+      leaveBadge.textContent = "Live GPS";
+      leaveBadge.className = "tag tag-live";
+      leaveBadge.classList.remove("is-hidden");
+    } else if (matchType.includes("Replay")) {
+      leaveBadge.textContent = "Replay";
+      leaveBadge.className = "tag tag-replay";
+      leaveBadge.classList.remove("is-hidden");
+    } else if (matchType.includes("Scheduled")) {
+      leaveBadge.textContent = "Scheduled";
+      leaveBadge.className = "tag tag-scheduled";
+      leaveBadge.classList.remove("is-hidden");
+    } else {
+      leaveBadge.classList.add("is-hidden");
+    }
+
+    // Boarding stop readout + reset link only when manually locked
+    $("boarding-stop-value").textContent = plan.boarding_stop
+      ? plan.boarding_stop.stop_name
+      : "Detecting…";
+    $("btn-reset-stop").classList.toggle("is-hidden", !state.manualBoardingStopId);
+
+    // Compact itinerary rows
+    const itineraryBox = $("plan-itinerary");
     itineraryBox.innerHTML = "";
-    (plan.itinerary || []).forEach((step) => {
+    const rows = [];
+    for (const step of plan.itinerary || []) {
+      if (step.step === "arrive") continue; // arrival shown inline below
+      const icon = step.step === "walk" || step.step === "walk_final" ? "🚶" : "🚌";
+      rows.push({ icon, label: step.label });
+    }
+    if (match.bus_arrival_myt) {
+      rows.push({
+        icon: "⏱",
+        label: `Bus ${match.license_plate || "scheduled"} at ${match.bus_arrival_myt}`,
+        extra: match.stop_wait_min != null ? `wait ~${match.stop_wait_min} min` : null,
+      });
+    }
+    if (plan.arrival_myt) {
+      rows.push({ icon: "🏁", label: `Arrive ~${plan.arrival_myt}`, strong: true });
+    }
+    rows.forEach((r) => {
       const row = document.createElement("div");
-      row.className = `plan-step plan-step-${step.step}`;
-      const badge =
-        step.step === "walk"
-          ? "🚶"
-          : step.step === "ride"
-            ? "🚌"
-            : step.step === "walk_final"
-              ? "🚶"
-              : "🏁";
-      const durLabel = step.duration_min !== null && step.duration_min !== undefined ? ` · ${step.duration_min} min` : "";
+      row.className = `plan-step ${r.strong ? "is-strong" : ""}`;
       row.innerHTML = `
-        <span class="plan-step-icon" aria-hidden="true">${badge}</span>
-        <span class="plan-step-label">${escapeHtml(step.label)}${durLabel}</span>
+        <span class="plan-step-icon" aria-hidden="true">${r.icon}</span>
+        <span class="plan-step-label">${escapeHtml(r.label)}</span>
+        ${r.extra ? `<span class="plan-step-wait">${escapeHtml(r.extra)}</span>` : ""}
       `;
       itineraryBox.appendChild(row);
     });
 
-    // Bus departure match line with honest Live GPS / Replay / Scheduled badge
-    if (match.bus_arrival_myt) {
-      const row = document.createElement("div");
-      row.className = "plan-step plan-step-bus";
-      const matchType = match.match_type || "Live GPS";
-      const badgeCls =
-        matchType === "Live GPS"
-          ? "tag-live"
-          : matchType.includes("Replay")
-            ? "tag-replay"
-            : "tag-scheduled";
-      row.innerHTML = `
-        <span class="plan-step-icon" aria-hidden="true">⏱</span>
-        <span class="plan-step-label">
-          Bus ${escapeHtml(match.license_plate || "scheduled")} at ${escapeHtml(match.bus_arrival_myt)}
-          <span class="tag ${badgeCls}">${escapeHtml(matchType)}</span>
-        </span>
-        <span class="plan-step-wait">wait ~${match.stop_wait_min ?? "?"} min</span>
-      `;
-      itineraryBox.appendChild(row);
-    }
-
+    // Smart wait-cutting nudge
+    const nudgeEl = $("plan-nudge");
     if (match.nudge) {
       nudgeEl.textContent = `💡 ${match.nudge}`;
       nudgeEl.classList.remove("is-hidden");
@@ -670,45 +595,281 @@
       nudgeEl.classList.add("is-hidden");
     }
 
-    // Single arrival line: only add the frontend row when the backend itinerary
-    // did not already include one (it appends {"step": "arrive"} itself).
-    const backendHasArrive = (plan.itinerary || []).some((s) => s.step === "arrive");
-    if (plan.arrival_myt && !backendHasArrive) {
-      const arriveRow = document.createElement("div");
-      arriveRow.className = "plan-step plan-step-arrive is-strong";
-      arriveRow.innerHTML = `
-        <span class="plan-step-icon" aria-hidden="true">🏁</span>
-        <span class="plan-step-label">Arrive at destination ~${escapeHtml(plan.arrival_myt)} MYT</span>
-      `;
-      itineraryBox.appendChild(arriveRow);
-    }
-
-    summary.classList.remove("is-hidden");
-
-    // Update hero headline/subtext with plan data
-    if (plan.headline) $("hero-headline").textContent = plan.headline;
-    if (plan.reason) $("hero-subtext").textContent = plan.reason;
-
-    // Update boarding stop marker + walk polyline from the plan
+    // Boarding stop marker + walk polylines
     if (plan.boarding_stop) {
-      state.stopId = plan.boarding_stop.stop_id;
-      $("select-stop").value = plan.boarding_stop.stop_id;
       highlightTargetStopFromPlan(plan);
     }
     drawWalkGeometryFromPlan(plan);
   }
 
-  // ------------------------------------------------------------------------
-  // Missed-Bus Rescue Panel (Next T815 vs UM Shuttle vs Estimated GrabCar)
-  // ------------------------------------------------------------------------
-  function toggleAlternativesPanel() {
-    setAlternativesPanel(!state.altPanelOpen, false);
+  function renderBusList(data) {
+    const list = $("bus-list");
+    const buses = data.upcoming_buses || [];
+
+    if (!buses.length) {
+      const anyLiveRoute = state.routes.find((r) => r.live_bus_count > 0);
+      list.innerHTML = `
+        <div class="empty-state">
+          <p>
+            No live Route <strong>${escapeHtml(data.route.route_short_name)}</strong> buses approaching right now.
+            ${data.excluded_buses_count > 0 ? `(${data.excluded_buses_count} on route already passed or opposite direction.)` : ""}
+          </p>
+          <div class="empty-state-actions">
+            <button id="btn-inline-replay" class="primary-action-btn" type="button">
+              ▶ Watch Recorded Peak-Hour Replay
+            </button>
+            ${
+              anyLiveRoute
+                ? `<button id="btn-inline-live" class="secondary-action-btn" type="button">⚡ Switch to live Route ${escapeHtml(anyLiveRoute.route_short_name)} (${anyLiveRoute.live_bus_count} live)</button>`
+                : ""
+            }
+          </div>
+        </div>
+      `;
+      const replayBtn = $("btn-inline-replay");
+      if (replayBtn) replayBtn.addEventListener("click", () => setMode(true));
+      const liveBtn = $("btn-inline-live");
+      if (liveBtn) liveBtn.addEventListener("click", jumpToActiveLiveRoute);
+      return;
+    }
+
+    list.innerHTML = "";
+    buses.forEach((b, idx) => {
+      const row = document.createElement("div");
+      row.className = `bus-row ${idx === 0 ? "is-primary" : ""}`;
+      const tags = [];
+      tags.push(
+        b.is_replay
+          ? '<span class="tag tag-replay">Replay</span>'
+          : '<span class="tag tag-live">Live GPS</span>'
+      );
+      if (b.possible_traffic_delay) tags.push('<span class="tag tag-slow">Slow Traffic</span>');
+      if (b.is_stale) tags.push('<span class="tag tag-stale">Stale >3m</span>');
+
+      row.innerHTML = `
+        <div class="bus-row-left">
+          <div class="bus-plate-line">
+            <span class="bus-plate">${escapeHtml(b.license_plate)}</span>
+            ${tags.join("")}
+          </div>
+          <span class="bus-detail">${escapeHtml(b.context_line)}</span>
+        </div>
+        <div class="bus-eta-box">
+          <div class="bus-eta-range">${escapeHtml(b.eta_range_label)}</div>
+          <span class="bus-speed mono-label">${b.v_effective_kmh} km/h eff.</span>
+        </div>
+      `;
+      list.appendChild(row);
+    });
   }
 
-  function setAlternativesPanel(open, userClosed) {
-    state.altPanelOpen = open;
-    if (userClosed) state.altPanelAutoShown = true; // respect manual close
-    $("alternatives-panel").classList.toggle("is-hidden", !open);
+  function renderErrorState(message) {
+    $("leave-time-value").textContent = "—";
+    const itineraryBox = $("plan-itinerary");
+    itineraryBox.innerHTML = `<div class="plan-step"><span class="plan-step-label">${escapeHtml(message)}</span></div>`;
+  }
+
+  // ------------------------------------------------------------------------
+  // Map geometry & markers
+  // ------------------------------------------------------------------------
+  function drawRouteGeometry(shapes) {
+    routePolylineLayer.clearLayers();
+    stopDotsLayer.clearLayers();
+
+    const bounds = [];
+    shapes.forEach((sh, idx) => {
+      if (!sh.coordinates || !sh.coordinates.length) return;
+      const poly = L.polyline(sh.coordinates, {
+        color: idx === 0 ? "#0057b8" : "#64748b",
+        weight: idx === 0 ? 4.5 : 2.5,
+        opacity: idx === 0 ? 0.85 : 0.45,
+        dashArray: idx === 0 ? null : "6 6",
+      });
+      poly.addTo(routePolylineLayer);
+      sh.coordinates.forEach((c) => bounds.push(c));
+    });
+
+    state.stops.forEach((s) => {
+      const dot = L.circleMarker([s.lat, s.lon], {
+        radius: 4,
+        color: "#0057b8",
+        fillColor: "#ffffff",
+        fillOpacity: 1,
+        weight: 2,
+      });
+      dot.bindTooltip(`${s.stop_name}`, { direction: "top", offset: [0, -6] });
+      dot.on("click", () => {
+        // Manual boarding-stop lock
+        state.manualBoardingStopId = s.stop_id;
+        $("btn-reset-stop").classList.remove("is-hidden");
+        $("boarding-stop-value").textContent = s.stop_name;
+        refreshEta();
+      });
+      dot.addTo(stopDotsLayer);
+    });
+
+    if (bounds.length && state.hasFitBoundsForRoute !== state.routeId) {
+      map.fitBounds(bounds, { padding: [26, 26], maxZoom: 15 });
+      state.hasFitBoundsForRoute = state.routeId;
+    }
+  }
+
+  function highlightTargetStop() {
+    const stopObj = state.stops.find((s) => s.stop_id === state.stopId);
+    if (!stopObj) return;
+    placeTargetStopMarker(stopObj.lat, stopObj.lon, stopObj.stop_name);
+    drawUserMarker();
+  }
+
+  function highlightTargetStopFromPlan(plan) {
+    const bs = plan.boarding_stop;
+    placeTargetStopMarker(bs.lat, bs.lon, bs.stop_name);
+  }
+
+  function placeTargetStopMarker(lat, lon, name) {
+    if (targetStopMarker) map.removeLayer(targetStopMarker);
+    targetStopMarker = L.marker([lat, lon], {
+      icon: L.divIcon({
+        className: "",
+        html: '<div class="target-stop-badge"></div>',
+        iconSize: [16, 16],
+        iconAnchor: [8, 8],
+      }),
+      zIndexOffset: 500,
+    })
+      .bindPopup(`<strong>Boarding Stop</strong><br/>${escapeHtml(name)}`)
+      .addTo(map);
+  }
+
+  function drawUserMarker() {
+    if (userMarker) map.removeLayer(userMarker);
+    userMarker = L.marker([state.userLat, state.userLon], {
+      draggable: true,
+      icon: L.divIcon({
+        className: "",
+        html: '<div class="user-pin-badge"></div>',
+        iconSize: [16, 16],
+        iconAnchor: [8, 8],
+      }),
+      zIndexOffset: 600,
+    })
+      .bindTooltip("Your starting point (drag to adjust)", { direction: "top" })
+      .addTo(map);
+
+    userMarker.on("dragend", () => {
+      const pos = userMarker.getLatLng();
+      setUserLocation(pos.lat, pos.lng, "Dragged pin");
+    });
+  }
+
+  function drawWalkGeometryFromPlan(plan) {
+    walkLineLayer.clearLayers();
+    walkFromAlightLayer.clearLayers();
+
+    const walk = plan.walk_to_board;
+    if (walk && walk.walk_geometry && walk.walk_geometry.length >= 2) {
+      L.polyline(walk.walk_geometry, {
+        color: "#ea580c",
+        weight: 3.5,
+        dashArray: "5 7",
+        opacity: 0.9,
+      }).addTo(walkLineLayer);
+    }
+
+    const walkAlight = plan.walk_from_alight;
+    if (walkAlight && walkAlight.walk_geometry && walkAlight.walk_geometry.length >= 2) {
+      L.polyline(walkAlight.walk_geometry, {
+        color: "#059669",
+        weight: 3.5,
+        dashArray: "5 7",
+        opacity: 0.9,
+      }).addTo(walkFromAlightLayer);
+    }
+  }
+
+  function updateBusMarkers(data) {
+    busMarkersLayer.clearLayers();
+    const upcomingById = new Map((data.upcoming_buses || []).map((b) => [b.vehicle_id, b]));
+
+    (data.all_route_vehicles || []).forEach((v) => {
+      const up = upcomingById.get(v.vehicle_id);
+      const marker = L.marker([v.lat, v.lon], {
+        icon: L.divIcon({
+          className: "",
+          html: busIconHtml(v.is_replay, Boolean(up)),
+          iconSize: [30, 30],
+          iconAnchor: [15, 15],
+          popupAnchor: [0, -16],
+        }),
+        zIndexOffset: 800,
+      });
+      marker.bindPopup(busPopupHtml(data, v, up));
+      marker.addTo(busMarkersLayer);
+    });
+  }
+
+  // Crisp inline SVG bus glyph inside a 30x30 circular marker (no text on icon)
+  function busIconHtml(isReplay, isApproaching) {
+    const cls = isReplay
+      ? "bus-icon-marker is-replay"
+      : isApproaching
+        ? "bus-icon-marker is-live"
+        : "bus-icon-marker is-muted";
+    return `<div class="${cls}">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <path fill="#ffffff" d="M6 2c-1.1 0-2 .9-2 2v12c0 .9.6 1.6 1.4 1.9L4 21l1.5.6L7 18h10l1.5 3.6L20 21l-.4-3.1c.8-.3 1.4-1 1.4-1.9V4c0-1.1-.9-2-2-2H6zm-1 4h14v5H5V6zm2.5 8.5c.8 0 1.5.7 1.5 1.5s-.7 1.5-1.5 1.5S6 16.8 6 16s.7-1.5 1.5-1.5zm9 0c.8 0 1.5.7 1.5 1.5s-.7 1.5-1.5 1.5-1.5-.7-1.5-1.5.7-1.5 1.5-1.5z"/>
+      </svg>
+    </div>`;
+  }
+
+  function busPopupHtml(data, v, up) {
+    const routeName = data.route ? data.route.route_short_name : "";
+    const badge = v.is_replay
+      ? '<span class="tag tag-replay">Replay</span>'
+      : up
+        ? '<span class="tag tag-live">Live GPS</span>'
+        : '<span class="tag tag-muted">Passed</span>';
+    const header = `<div class="bus-popup-head">
+        <span class="bus-popup-route">${escapeHtml(routeName)}</span>
+        <span class="bus-popup-plate">${escapeHtml(v.license_plate)}</span>
+        ${badge}
+      </div>`;
+    if (up) {
+      const rows = [
+        `${up.eta_range_label} · ${up.stops_away} stop${up.stops_away === 1 ? "" : "s"} away · ${up.distance_remaining_km} km`,
+        `${up.v_effective_kmh} km/h effective speed`,
+        `GPS updated ${up.ping_age_sec}s ago`,
+      ]
+        .map((r) => `<div class="bus-popup-row">${escapeHtml(r)}</div>`)
+        .join("");
+      return `${header}<div class="bus-popup-body">${rows}</div>`;
+    }
+    const ageSec = Math.max(0, Math.round((Date.now() / 1000) - v.timestamp));
+    return `${header}<div class="bus-popup-body">
+      <div class="bus-popup-row">On route (passed boarding stop or different direction)</div>
+      <div class="bus-popup-row">GPS updated ${ageSec}s ago</div>
+    </div>`;
+  }
+
+  function recenterMap() {
+    const stopObj = state.stops.find((s) => s.stop_id === state.stopId);
+    const points = [[state.userLat, state.userLon]];
+    if (stopObj) points.push([stopObj.lat, stopObj.lon]);
+    if (state.destination) points.push([state.destination.lat, state.destination.lon]);
+    if (points.length === 1) {
+      map.setView(points[0], 14);
+      return;
+    }
+    map.fitBounds(points, { padding: [60, 60], maxZoom: 15 });
+  }
+
+  // ------------------------------------------------------------------------
+  // Missed-Bus Rescue Modal
+  // ------------------------------------------------------------------------
+  function setAltModal(open) {
+    state.altModalOpen = open;
+    $("alternatives-modal").classList.toggle("is-hidden", !open);
+    $("alt-backdrop").classList.toggle("is-hidden", !open);
     $("btn-missed-bus").classList.toggle("is-on", open);
     if (open) refreshAlternatives();
   }
@@ -718,7 +879,7 @@
       route_id: state.routeId,
       user_lat: String(state.userLat),
       user_lon: String(state.userLon),
-      depart_time: state.departMode === "now" ? "now" : state.departTime,
+      depart_time: state.departTime || "now",
       demo_mode: String(state.demoMode),
       replay_tick: String(state.replayTick),
       simulate_rain: String(state.simulateRain),
@@ -732,7 +893,9 @@
         if (state.destination.name) params.set("dest_name", state.destination.name);
       }
     }
-    // Pass the current primary bus as the missed trip so the engine skips it
+    if (state.manualBoardingStopId) {
+      params.set("boarding_stop_id", state.manualBoardingStopId);
+    }
     const primaryBus = state.lastEtaResponse?.upcoming_buses?.[0];
     if (primaryBus && primaryBus.trip_id) {
       params.set("missed_trip_id", primaryBus.trip_id);
@@ -749,20 +912,6 @@
     }
   }
 
-  // Auto-show the panel when the commuter missed the bus or faces a long wait
-  function maybeAutoShowAlternatives(etaData, planData) {
-    if (!state.altPanelOpen && !state.altPanelAutoShown) {
-      const decisionState = etaData?.decision?.state;
-      const stopWaitMin = planData?.match?.stop_wait_min;
-      const noBuses = (etaData?.upcoming_buses || []).length === 0;
-      const longWait = typeof stopWaitMin === "number" && stopWaitMin > 20;
-      if (decisionState === "too_late" || longWait || noBuses) {
-        state.altPanelAutoShown = true;
-        setAlternativesPanel(true, false);
-      }
-    }
-  }
-
   function renderAlternatives(data) {
     const cardsBox = $("alt-cards");
     const destNote = $("alt-dest-note");
@@ -772,25 +921,22 @@
     const umBus = data.um_bus || {};
     const grab = data.grab || {};
     const hasDest = data.has_destination;
+    const routeShort = data.route_id
+      ? (state.routes.find((r) => r.route_id === data.route_id)?.route_short_name || "Bus")
+      : "Bus";
 
-    // Fastest / Cheapest tags
     const options = [];
     if (nextBus.available) options.push({ key: "bus", ts: nextBus.eta_destination_ts, cost: nextBus.cost_rm });
     if (umBus.available) options.push({ key: "um", ts: umBus.eta_destination_ts, cost: umBus.cost_rm });
     if (grab.available) options.push({ key: "grab", ts: grab.eta_destination_ts, cost: grab.cost_rm });
-    const fastestKey = options.length > 1
-      ? options.reduce((a, b) => (a.ts <= b.ts ? a : b)).key
-      : null;
-    const cheapestKey = options.length > 1
-      ? options.reduce((a, b) => (a.cost <= b.cost ? a : b)).key
-      : null;
+    const fastestKey = options.length > 1 ? options.reduce((a, b) => (a.ts <= b.ts ? a : b)).key : null;
+    const cheapestKey = options.length > 1 ? options.reduce((a, b) => (a.cost <= b.cost ? a : b)).key : null;
 
-    // --- Card 1: Next T815 Bus ---
+    // Card 1 — dynamic route name
     cardsBox.appendChild(
       buildAltCard({
-        key: "bus",
         icon: "🚌",
-        title: "Next Bus (T815 route)",
+        title: `Next Bus (${routeShort})`,
         badge: nextBus.source_badge || "Scheduled · Rapid KL Timetable",
         badgeCls: badgeClassFor(nextBus.source_badge),
         fastest: fastestKey === "bus",
@@ -808,10 +954,8 @@
       })
     );
 
-    // --- Card 2: UM Shuttle ---
     cardsBox.appendChild(
       buildAltCard({
-        key: "um",
         icon: "🏫",
         title: umBus.available ? `UM Shuttle Route ${umBus.route_code}` : "UM Shuttle Bus",
         badge: "UM Shuttle Schedule · Free",
@@ -831,10 +975,8 @@
       })
     );
 
-    // --- Card 3: GrabCar (Estimated) ---
     cardsBox.appendChild(
       buildAltCard({
-        key: "grab",
         icon: "🚕",
         title: "GrabCar",
         badge: "Estimated",
@@ -881,7 +1023,7 @@
     card.innerHTML = `
       <div class="alt-card-head">
         <span class="alt-icon" aria-hidden="true">${opts.icon}</span>
-        <span class="alt-title">${opts.title}</span>
+        <span class="alt-title">${escapeHtml(opts.title)}</span>
         <span class="tag ${opts.badgeCls}">${escapeHtml(opts.badge)}</span>
       </div>
       ${tagBadges.length ? `<div class="alt-tag-row">${tagBadges.join("")}</div>` : ""}
@@ -900,295 +1042,8 @@
     return card;
   }
 
-  function addAlertBanner(container, cls, text) {
-    const div = document.createElement("div");
-    div.className = `alert-banner ${cls}`;
-    div.textContent = text;
-    container.appendChild(div);
-  }
-
-  function renderBusList(data) {
-    const list = $("bus-list");
-    const buses = data.upcoming_buses || [];
-    $("buses-count-label").textContent = `${buses.length} approaching`;
-
-    if (!buses.length) {
-      const anyLiveRoute = state.routes.find((r) => r.live_bus_count > 0);
-      list.innerHTML = `
-        <div class="empty-state">
-          <p>
-            No live Route <strong>${escapeHtml(data.route.route_short_name)}</strong> buses are currently approaching
-            <strong>${escapeHtml(data.stop.stop_name)}</strong>.
-            ${data.excluded_buses_count > 0 ? `(${data.excluded_buses_count} bus on route already passed or heading the opposite direction.)` : ""}
-          </p>
-          <div class="empty-state-actions">
-            <button id="btn-inline-replay" class="primary-action-btn" type="button">
-              ▶ Watch Recorded Peak-Hour Replay
-            </button>
-            ${
-              anyLiveRoute
-                ? `<button id="btn-inline-live" class="secondary-action-btn" type="button">⚡ Switch to live Route ${escapeHtml(anyLiveRoute.route_short_name)} (${anyLiveRoute.live_bus_count} live)</button>`
-                : ""
-            }
-          </div>
-        </div>
-      `;
-      const replayBtn = $("btn-inline-replay");
-      if (replayBtn) replayBtn.addEventListener("click", () => setMode(true));
-      const liveBtn = $("btn-inline-live");
-      if (liveBtn) liveBtn.addEventListener("click", jumpToActiveLiveRoute);
-      return;
-    }
-
-    list.innerHTML = "";
-    buses.forEach((b, idx) => {
-      const row = document.createElement("div");
-      row.className = `bus-row ${idx === 0 ? "is-primary" : ""}`;
-
-      const tags = [];
-      tags.push(
-        b.is_replay
-          ? '<span class="tag tag-replay">Replay</span>'
-          : '<span class="tag tag-live">Live GPS</span>'
-      );
-      if (b.possible_traffic_delay) {
-        tags.push('<span class="tag tag-slow">Slow Traffic</span>');
-      }
-      if (b.is_stale) {
-        tags.push('<span class="tag tag-stale">Stale >3m</span>');
-      }
-
-      row.innerHTML = `
-        <div class="bus-row-left">
-          <div class="bus-plate-line">
-            <span class="bus-plate">${escapeHtml(b.license_plate)}</span>
-            ${tags.join("")}
-          </div>
-          <span class="bus-detail">${escapeHtml(b.context_line)}</span>
-        </div>
-        <div class="bus-eta-box">
-          <div class="bus-eta-range">${escapeHtml(b.eta_range_label)}</div>
-          <span class="bus-speed mono-label">${b.v_effective_kmh} km/h eff.</span>
-        </div>
-      `;
-      list.appendChild(row);
-    });
-  }
-
-  function renderErrorState(message) {
-    $("hero-headline").textContent = "Connection issue";
-    $("hero-subtext").textContent = message;
-  }
-
   // ------------------------------------------------------------------------
-  // Map Geometry & Markers
-  // ------------------------------------------------------------------------
-  function drawRouteGeometry(shapes) {
-    routePolylineLayer.clearLayers();
-    stopDotsLayer.clearLayers();
-
-    const bounds = [];
-    shapes.forEach((sh, idx) => {
-      if (!sh.coordinates || !sh.coordinates.length) return;
-      const poly = L.polyline(sh.coordinates, {
-        color: idx === 0 ? "#0057b8" : "#64748b",
-        weight: idx === 0 ? 4.5 : 2.5,
-        opacity: idx === 0 ? 0.85 : 0.45,
-        dashArray: idx === 0 ? null : "6 6",
-      });
-      poly.addTo(routePolylineLayer);
-      sh.coordinates.forEach((c) => bounds.push(c));
-    });
-
-    state.stops.forEach((s) => {
-      const dot = L.circleMarker([s.lat, s.lon], {
-        radius: 4,
-        color: "#0057b8",
-        fillColor: "#ffffff",
-        fillOpacity: 1,
-        weight: 2,
-      });
-      dot.bindTooltip(`${s.stop_name}`, { direction: "top", offset: [0, -6] });
-      dot.on("click", () => {
-        state.stopId = s.stop_id;
-        $("select-stop").value = s.stop_id;
-        highlightTargetStop();
-        refreshEta();
-      });
-      dot.addTo(stopDotsLayer);
-    });
-
-    if (bounds.length && state.hasFitBoundsForRoute !== state.routeId) {
-      map.fitBounds(bounds, { padding: [26, 26], maxZoom: 15 });
-      state.hasFitBoundsForRoute = state.routeId;
-    }
-  }
-
-  function highlightTargetStop() {
-    const stopObj = state.stops.find((s) => s.stop_id === state.stopId);
-    if (!stopObj) return;
-
-    if (targetStopMarker) map.removeLayer(targetStopMarker);
-    targetStopMarker = L.marker([stopObj.lat, stopObj.lon], {
-      icon: L.divIcon({
-        className: "",
-        html: '<div class="target-stop-badge"></div>',
-        iconSize: [16, 16],
-        iconAnchor: [8, 8],
-      }),
-      zIndexOffset: 500,
-    })
-      .bindPopup(`<strong>Boarding Stop</strong><br/>${escapeHtml(stopObj.stop_name)}`)
-      .addTo(map);
-
-    drawUserMarkerAndWalkLine();
-  }
-
-  function highlightTargetStopFromPlan(plan) {
-    const bs = plan.boarding_stop;
-    if (targetStopMarker) map.removeLayer(targetStopMarker);
-    targetStopMarker = L.marker([bs.lat, bs.lon], {
-      icon: L.divIcon({
-        className: "",
-        html: '<div class="target-stop-badge"></div>',
-        iconSize: [16, 16],
-        iconAnchor: [8, 8],
-      }),
-      zIndexOffset: 500,
-    })
-      .bindPopup(`<strong>Boarding Stop</strong><br/>${escapeHtml(bs.stop_name)}`)
-      .addTo(map);
-  }
-
-  function drawUserMarkerAndWalkLine() {
-    if (userMarker) map.removeLayer(userMarker);
-    userMarker = L.marker([state.userLat, state.userLon], {
-      draggable: true,
-      icon: L.divIcon({
-        className: "",
-        html: '<div class="user-pin-badge"></div>',
-        iconSize: [16, 16],
-        iconAnchor: [8, 8],
-      }),
-      zIndexOffset: 600,
-    })
-      .bindTooltip("Your starting point (drag to adjust)", { direction: "top" })
-      .addTo(map);
-
-    userMarker.on("dragend", () => {
-      const pos = userMarker.getLatLng();
-      setUserLocation(pos.lat, pos.lng, "Dragged pin");
-    });
-    // Walk geometry is redrawn by drawWalkGeometryFromPlan() on each plan refresh
-  }
-
-  function drawWalkGeometryFromPlan(plan) {
-    walkLineLayer.clearLayers();
-    walkFromAlightLayer.clearLayers();
-
-    const walk = plan.walk_to_board;
-    if (walk && walk.walk_geometry && walk.walk_geometry.length >= 2) {
-      // Road-following dashed orange polyline (real OSRM foot geometry)
-      L.polyline(walk.walk_geometry, {
-        color: "#ea580c",
-        weight: 3.5,
-        dashArray: "5 7",
-        opacity: 0.9,
-      }).addTo(walkLineLayer);
-    }
-
-    const walkAlight = plan.walk_from_alight;
-    if (walkAlight && walkAlight.walk_geometry && walkAlight.walk_geometry.length >= 2) {
-      // Road-following dashed emerald polyline from alighting stop to destination
-      L.polyline(walkAlight.walk_geometry, {
-        color: "#059669",
-        weight: 3.5,
-        dashArray: "5 7",
-        opacity: 0.9,
-      }).addTo(walkFromAlightLayer);
-    }
-  }
-
-  function updateBusMarkers(data) {
-    busMarkersLayer.clearLayers();
-    const upcomingById = new Map((data.upcoming_buses || []).map((b) => [b.vehicle_id, b]));
-
-    (data.all_route_vehicles || []).forEach((v) => {
-      const up = upcomingById.get(v.vehicle_id);
-      // Clean compact circular bus icon — color by role, details only on click
-      const marker = L.marker([v.lat, v.lon], {
-        icon: L.divIcon({
-          className: "",
-          html: busIconHtml(v.is_replay, Boolean(up)),
-          iconSize: [30, 30],
-          iconAnchor: [15, 15],
-          popupAnchor: [0, -16],
-        }),
-        zIndexOffset: 800,
-      });
-      marker.bindPopup(busPopupHtml(data, v, up));
-      marker.addTo(busMarkersLayer);
-    });
-  }
-
-  // Crisp inline SVG bus glyph inside a 30x30 circular marker (no text on icon)
-  function busIconHtml(isReplay, isApproaching) {
-    const cls = isReplay
-      ? "bus-icon-marker is-replay"
-      : isApproaching
-        ? "bus-icon-marker is-live"
-        : "bus-icon-marker is-muted";
-    return `<div class="${cls}">
-      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-        <path fill="#ffffff" d="M6 2c-1.1 0-2 .9-2 2v12c0 .9.6 1.6 1.4 1.9L4 21l1.5.6L7 18h10l1.5 3.6L20 21l-.4-3.1c.8-.3 1.4-1 1.4-1.9V4c0-1.1-.9-2-2-2H6zm-1 4h14v5H5V6zm2.5 8.5c.8 0 1.5.7 1.5 1.5s-.7 1.5-1.5 1.5S6 16.8 6 16s.7-1.5 1.5-1.5zm9 0c.8 0 1.5.7 1.5 1.5s-.7 1.5-1.5 1.5-1.5-.7-1.5-1.5.7-1.5 1.5-1.5z"/>
-      </svg>
-    </div>`;
-  }
-
-  // Structured popup card shown only when the user clicks a bus icon
-  function busPopupHtml(data, v, up) {
-    const routeName = data.route ? data.route.route_short_name : "";
-    const badge = v.is_replay
-      ? '<span class="tag tag-replay">Replay</span>'
-      : up
-        ? '<span class="tag tag-live">Live GPS</span>'
-        : '<span class="tag tag-muted">Passed</span>';
-    const header = `<div class="bus-popup-head">
-        <span class="bus-popup-route">${escapeHtml(routeName)}</span>
-        <span class="bus-popup-plate">${escapeHtml(v.license_plate)}</span>
-        ${badge}
-      </div>`;
-    if (up) {
-      const rows = [
-        `${up.eta_range_label} · ${up.stops_away} stop${up.stops_away === 1 ? "" : "s"} away · ${up.distance_remaining_km} km`,
-        `${up.v_effective_kmh} km/h effective speed`,
-        `GPS updated ${up.ping_age_sec}s ago`,
-      ]
-        .map((r) => `<div class="bus-popup-row">${escapeHtml(r)}</div>`)
-        .join("");
-      return `${header}<div class="bus-popup-body">${rows}</div>`;
-    }
-    const ageSec = Math.max(0, Math.round((Date.now() / 1000) - v.timestamp));
-    return `${header}<div class="bus-popup-body">
-      <div class="bus-popup-row">On route (passed boarding stop or different direction)</div>
-      <div class="bus-popup-row">GPS updated ${ageSec}s ago</div>
-    </div>`;
-  }
-
-  function recenterMap() {
-    const stopObj = state.stops.find((s) => s.stop_id === state.stopId);
-    const points = [[state.userLat, state.userLon]];
-    if (stopObj) points.push([stopObj.lat, stopObj.lon]);
-    if (state.destination) points.push([state.destination.lat, state.destination.lon]);
-    if (points.length === 1) {
-      map.setView(points[0], 14);
-      return;
-    }
-    map.fitBounds(points, { padding: [60, 60], maxZoom: 15 });
-  }
-
-  // ------------------------------------------------------------------------
-  // Interactive Actions (Mode, GPS, Active Route Jump)
+  // Interactive actions
   // ------------------------------------------------------------------------
   function setMode(isReplay) {
     state.demoMode = isReplay;
@@ -1225,8 +1080,10 @@
   function setUserLocation(lat, lon, sourceLabel) {
     state.userLat = Number(lat.toFixed(5));
     state.userLon = Number(lon.toFixed(5));
-    $("user-coord-hint").textContent = `Starting point (${sourceLabel}): ${state.userLat}, ${state.userLon}`;
-    drawUserMarkerAndWalkLine();
+    // Moving the user origin resumes auto boarding-stop detection
+    state.manualBoardingStopId = null;
+    $("btn-reset-stop").classList.add("is-hidden");
+    drawUserMarker();
     refreshEta();
   }
 
@@ -1246,19 +1103,21 @@
       () => {
         $("btn-gps-locate").textContent = "📍 Use my GPS";
         $("user-coord-hint").textContent =
-          "GPS permission denied — no problem! Click anywhere on the map or pick a preset landmark.";
+          "GPS permission denied — no problem! Click anywhere on the map instead.";
       },
       { enableHighAccuracy: true, timeout: 7000 }
     );
   }
 
   async function jumpToActiveLiveRoute() {
-    const active = state.routes.find((r) => r.live_bus_count > 0 && r.route_id !== state.routeId)
-      || state.routes.find((r) => r.live_bus_count > 0);
+    const active =
+      state.routes.find((r) => r.live_bus_count > 0 && r.route_id !== state.routeId) ||
+      state.routes.find((r) => r.live_bus_count > 0);
     if (!active) return;
     if (state.demoMode) setMode(false);
     state.hasFitBoundsForRoute = null;
-    $("select-route").value = active.route_id;
+    state.routeId = active.route_id;
+    updateRoutePickerLabel();
     await selectRoute(active.route_id, null);
   }
 
@@ -1279,18 +1138,6 @@
   // ------------------------------------------------------------------------
   // Utilities
   // ------------------------------------------------------------------------
-  function distanceMeters(lat1, lon1, lat2, lon2) {
-    const R = 6371000;
-    const dLat = ((lat2 - lat1) * Math.PI) / 180;
-    const dLon = ((lon2 - lon1) * Math.PI) / 180;
-    const a =
-      Math.sin(dLat / 2) ** 2 +
-      Math.cos((lat1 * Math.PI) / 180) *
-        Math.cos((lat2 * Math.PI) / 180) *
-        Math.sin(dLon / 2) ** 2;
-    return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  }
-
   function escapeHtml(str) {
     return String(str ?? "")
       .replace(/&/g, "&amp;")

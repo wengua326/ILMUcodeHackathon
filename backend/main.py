@@ -298,6 +298,7 @@ def api_plan(
     demo_mode: bool = Query(default=False),
     replay_tick: int = Query(default=0, ge=0, le=10000),
     simulate_rain: bool = Query(default=False),
+    boarding_stop_id: str | None = Query(default=None),
 ) -> dict[str, Any]:
     if route_id not in gtfs_store.routes:
         raise HTTPException(status_code=404, detail=f"Unknown route_id: {route_id}")
@@ -316,6 +317,7 @@ def api_plan(
             demo_mode=demo_mode,
             replay_tick=replay_tick,
             simulate_rain=simulate_rain,
+            boarding_stop_id=boarding_stop_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
@@ -335,6 +337,7 @@ def api_alternatives(
     demo_mode: bool = Query(default=False),
     replay_tick: int = Query(default=0, ge=0, le=10000),
     simulate_rain: bool = Query(default=False),
+    boarding_stop_id: str | None = Query(default=None),
 ) -> dict[str, Any]:
     """Missed-Bus Rescue: Next T815 vs UM Shuttle vs Estimated GrabCar comparison."""
     if route_id not in gtfs_store.routes:
@@ -355,6 +358,7 @@ def api_alternatives(
             demo_mode=demo_mode,
             replay_tick=replay_tick,
             simulate_rain=simulate_rain,
+            boarding_stop_id=boarding_stop_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))

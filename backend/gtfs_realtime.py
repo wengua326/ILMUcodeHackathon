@@ -13,7 +13,7 @@ from typing import Any
 import requests
 from google.transit import gtfs_realtime_pb2
 
-from .config import GTFS_REALTIME_URL, MYT
+from .config import GTFS_CATEGORIES, MYT, gtfs_realtime_url
 from .gtfs_static import GTFSStaticStore, ShapePoint
 from .walking import haversine_m
 
@@ -133,55 +133,62 @@ class GTFSRealtimeClient:
         self._ping_history: dict[str, deque[VehiclePing]] = {}
 
     def fetch_live(self, gtfs: GTFSStaticStore | None = None) -> list[LiveVehicle]:
-        """Fetch live vehicle positions from api.data.gov.my protobuf feed."""
+        """Fetch live vehicle positions for ALL configured categories and combine them."""
         now = int(time.time())
-        try:
-            resp = requests.get(GTFS_REALTIME_URL, timeout=12)
-            resp.raise_for_status()
-            feed = gtfs_realtime_pb2.FeedMessage()
-            feed.ParseFromString(resp.content)
+        vehicles: list[LiveVehicle] = []
+        errors: list[str] = []
+        for category in GTFS_CATEGORIES:
+            try:
+                resp = requests.get(gtfs_realtime_url(category), timeout=12)
+                resp.raise_for_status()
+                feed = gtfs_realtime_pb2.FeedMessage()
+                feed.ParseFromString(resp.content)
 
-            vehicles: list[LiveVehicle] = []
-            for entity in feed.entity:
-                if not entity.HasField("vehicle"):
-                    continue
-                v = entity.vehicle
-                pos = v.position
-                if pos.latitude == 0.0 and pos.longitude == 0.0:
-                    continue
+                for entity in feed.entity:
+                    if not entity.HasField("vehicle"):
+                        continue
+                    v = entity.vehicle
+                    pos = v.position
+                    if pos.latitude == 0.0 and pos.longitude == 0.0:
+                        continue
 
-                vid = v.vehicle.id or v.vehicle.license_plate or entity.id
-                plate = v.vehicle.license_plate or vid
-                ts = int(v.timestamp) if v.timestamp else now
-                raw_route_id = str(v.trip.route_id or "")
-                route_id = (
-                    gtfs.normalize_route_id(str(v.trip.trip_id or ""), raw_route_id)
-                    if gtfs is not None
-                    else raw_route_id
-                )
-                vehicle = LiveVehicle(
-                    vehicle_id=str(vid),
-                    license_plate=str(plate),
-                    trip_id=str(v.trip.trip_id or ""),
-                    route_id=route_id,
-                    lat=float(pos.latitude),
-                    lon=float(pos.longitude),
-                    bearing=float(pos.bearing or 0.0),
-                    speed_raw=float(pos.speed or 0.0),
-                    timestamp=ts,
-                    is_replay=False,
-                )
-                vehicles.append(vehicle)
-                self._record_ping(vehicle)
+                    vid = v.vehicle.id or v.vehicle.license_plate or entity.id
+                    plate = v.vehicle.license_plate or vid
+                    ts = int(v.timestamp) if v.timestamp else now
+                    raw_route_id = str(v.trip.route_id or "")
+                    # Normalization: mrtfeeder "T815" -> "30000016";
+                    # rapid-bus-kl "T7890" already matches static and passes through.
+                    route_id = (
+                        gtfs.normalize_route_id(str(v.trip.trip_id or ""), raw_route_id)
+                        if gtfs is not None
+                        else raw_route_id
+                    )
+                    vehicle = LiveVehicle(
+                        vehicle_id=str(vid),
+                        license_plate=str(plate),
+                        trip_id=str(v.trip.trip_id or ""),
+                        route_id=route_id,
+                        lat=float(pos.latitude),
+                        lon=float(pos.longitude),
+                        bearing=float(pos.bearing or 0.0),
+                        speed_raw=float(pos.speed or 0.0),
+                        timestamp=ts,
+                        is_replay=False,
+                    )
+                    vehicles.append(vehicle)
+                    self._record_ping(vehicle)
+            except Exception as exc:
+                errors.append(f"{category}: {exc}")
+                logger.warning("GTFS-RT fetch failed for %s: %s", category, exc)
 
-            self.latest_vehicles = vehicles
-            self.last_fetched_at = now
-            self.last_error = None
-            return vehicles
-        except Exception as exc:
-            self.last_error = str(exc)
-            logger.warning("GTFS-RT fetch failed: %s", exc)
+        if not vehicles and errors and self.latest_vehicles:
+            # total failure: keep serving the last known positions
+            self.last_error = "; ".join(errors)
             return self.latest_vehicles
+        self.last_error = "; ".join(errors) if errors else None
+        self.latest_vehicles = vehicles
+        self.last_fetched_at = now
+        return vehicles
 
     def _record_ping(self, vehicle: LiveVehicle) -> None:
         hist = self._ping_history.setdefault(
