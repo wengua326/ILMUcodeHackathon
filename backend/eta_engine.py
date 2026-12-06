@@ -17,7 +17,7 @@ from .config import (
 )
 from .db import Database
 from .gtfs_realtime import GTFSRealtimeClient, LiveVehicle, is_ended_trip_ghost
-from .gtfs_static import GTFSStaticStore
+from .gtfs_static import GTFSStaticStore, _hms_to_sec
 from .walking import WalkingService
 from .weather import WeatherService
 
@@ -284,6 +284,15 @@ class ETAEngine:
         # P1: Last-Bus Alert from GTFS Static stop_times.txt
         last_bus_info = self.gtfs.get_last_bus_info(route_id, stop_id, now_ts=ts)
 
+        # Schedule accuracy vs live GPS/stop_arrivals anomaly check
+        schedule_anomaly = self.detect_schedule_anomaly(
+            route_id=route_id,
+            stop_id=stop_id,
+            now_ts=ts,
+            fresh_upcoming=fresh_upcoming,
+            demo_mode=demo_mode,
+        )
+
         return {
             "mode": mode,
             "replay_tick": replay_tick if mode == "replay" else None,
@@ -321,7 +330,144 @@ class ETAEngine:
             ],
             "bunching_alert": bunching_alert,
             "last_bus": last_bus_info,
+            "schedule_anomaly": schedule_anomaly,
         }
+
+    def detect_schedule_anomaly(
+        self,
+        route_id: str,
+        stop_id: str,
+        now_ts: int,
+        fresh_upcoming: list[dict[str, Any]],
+        demo_mode: bool = False,
+    ) -> dict[str, Any] | None:
+        """Cross-check scheduled timetable slots against live GPS & observed stop arrivals."""
+        if demo_mode:
+            return None
+
+        service_ids = self.gtfs.get_active_service_ids(now_ts)
+        sched_secs = sorted(
+            {
+                sec
+                for sid in service_ids
+                for hms in self.gtfs.scheduled_times.get((route_id, stop_id, sid), [])
+                if (sec := _hms_to_sec(hms)) >= 0
+            }
+        )
+        if not sched_secs:
+            return None
+
+        dt_now = datetime.fromtimestamp(now_ts, tz=MYT)
+        midnight_ts = int(dt_now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+        now_sec = now_ts - midnight_ts
+
+        # Ignore times well outside the route's operating span at this stop
+        if now_sec < sched_secs[0] - 600 or now_sec > sched_secs[-1] + 1800:
+            return None
+
+        last_sched_sec = max((s for s in sched_secs if s <= now_sec), default=None)
+        next_sched_sec = min((s for s in sched_secs if s > now_sec), default=None)
+        headway_sec = (
+            next_sched_sec - last_sched_sec
+            if (last_sched_sec is not None and next_sched_sec is not None)
+            else 1800
+        )
+
+        route_short = self.gtfs.routes.get(route_id, {}).get("route_short_name", route_id)
+        next_live_eta_sec = fresh_upcoming[0]["eta_sec"] if fresh_upcoming else None
+
+        def _fmt_hhmm(sec_of_day: int) -> str:
+            return datetime.fromtimestamp(midnight_ts + sec_of_day, tz=MYT).strftime("%H:%M")
+
+        recent_arrival = False
+        if last_sched_sec is not None:
+            recent_arrival = self.db.has_recent_stop_arrival(
+                route_id=route_id,
+                stop_id=stop_id,
+                since_ts=midnight_ts + last_sched_sec - 300,
+                until_ts=now_ts,
+            )
+
+        # 1. Missing bus: scheduled departure is overdue with no observed arrival & no imminent bus
+        if last_sched_sec is not None:
+            overdue_sec = now_ts - (midnight_ts + last_sched_sec)
+            upper_bound = (
+                min(1800, max(480, headway_sec - 120)) if next_sched_sec is not None else 1800
+            )
+            if (
+                180 <= overdue_sec <= upper_bound
+                and not recent_arrival
+                and (next_live_eta_sec is None or next_live_eta_sec > 300)
+            ):
+                sched_str = _fmt_hhmm(last_sched_sec)
+                overdue_min = max(3, round(overdue_sec / 60.0))
+                if next_live_eta_sec is None:
+                    msg = (
+                        f"Route {route_short} was scheduled around {sched_str} "
+                        f"({overdue_min} min ago), but no live bus passed or is approaching this stop. "
+                        "The timetable may be inaccurate right now."
+                    )
+                else:
+                    next_min = max(1, round(next_live_eta_sec / 60.0))
+                    msg = (
+                        f"Route {route_short} {sched_str} bus did not pass "
+                        f"({overdue_min} min overdue). Next tracked bus is ~{next_min} min away."
+                    )
+                return {
+                    "type": "missing_bus",
+                    "severity": "high",
+                    "scheduled_myt": sched_str,
+                    "overdue_min": overdue_min,
+                    "next_scheduled_myt": _fmt_hhmm(next_sched_sec) if next_sched_sec is not None else None,
+                    "title": f"Scheduled {sched_str} bus appears missing",
+                    "message": msg,
+                }
+
+        # 2. Untracked upcoming: scheduled slot due within 12 min, yet 0 live GPS buses approaching
+        if next_sched_sec is not None and len(fresh_upcoming) == 0:
+            until_next_sec = (midnight_ts + next_sched_sec) - now_ts
+            if 0 < until_next_sec <= 720:
+                next_str = _fmt_hhmm(next_sched_sec)
+                due_min = max(1, round(until_next_sec / 60.0))
+                return {
+                    "type": "untracked_upcoming",
+                    "severity": "medium",
+                    "scheduled_myt": next_str,
+                    "due_in_min": due_min,
+                    "title": f"No live bus tracked for {next_str} slot",
+                    "message": (
+                        f"Timetable expects a Route {route_short} bus in ~{due_min} min "
+                        f"({next_str}), but 0 live GPS buses are approaching. "
+                        "This departure may be delayed, skipped, or GPS-offline."
+                    ),
+                }
+
+        # 3. Delayed bus: live bus approaching, but landing >= 10 min behind the missed slot
+        if last_sched_sec is not None and not recent_arrival and next_live_eta_sec is not None:
+            overdue_sec = now_ts - (midnight_ts + last_sched_sec)
+            predicted_arrival_ts = now_ts + next_live_eta_sec
+            delay_sec = predicted_arrival_ts - (midnight_ts + last_sched_sec)
+            if (
+                overdue_sec >= 480
+                and delay_sec >= 600
+                and (next_sched_sec is None or predicted_arrival_ts < (midnight_ts + next_sched_sec) - 300)
+            ):
+                sched_str = _fmt_hhmm(last_sched_sec)
+                delay_min = max(10, round(delay_sec / 60.0))
+                plate = fresh_upcoming[0].get("license_plate", "Live bus")
+                return {
+                    "type": "delayed_bus",
+                    "severity": "medium",
+                    "scheduled_myt": sched_str,
+                    "delay_min": delay_min,
+                    "title": f"Scheduled {sched_str} bus running ~{delay_min} min late",
+                    "message": (
+                        f"Live GPS tracks bus {plate} arriving "
+                        f"~{delay_min} min behind the {sched_str} timetable."
+                    ),
+                }
+
+        return None
 
     def _evaluate_single_bus(
         self,

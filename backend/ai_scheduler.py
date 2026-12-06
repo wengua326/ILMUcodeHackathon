@@ -26,6 +26,9 @@ from .weather import WeatherService
 
 logger = logging.getLogger(__name__)
 
+# Commuter origins and destinations must fall within 350m of a station on the route
+MAX_STATION_RADIUS_M = 350.0
+
 # Common UM / route aliases → stop names (matched case-insensitively)
 PLACE_ALIASES: dict[str, str] = {
     "perpus": "PERPUSTAKAAN UM",
@@ -389,6 +392,22 @@ def resolve_place(
     return None
 
 
+def nearest_stop_distance_m(
+    lat: float,
+    lon: float,
+    route_stops: list[dict[str, Any]],
+) -> tuple[float, dict[str, Any] | None]:
+    """Return (distance_m, nearest_stop_dict) between (lat, lon) and route_stops."""
+    if not route_stops:
+        return float("inf"), None
+    best_stop = min(
+        route_stops,
+        key=lambda s: haversine_m(lat, lon, float(s["lat"]), float(s["lon"])),
+    )
+    dist = haversine_m(lat, lon, float(best_stop["lat"]), float(best_stop["lon"]))
+    return dist, best_stop
+
+
 def _stop_to_place(s: dict[str, Any]) -> dict[str, Any]:
     return {
         "lat": s.get("lat"),
@@ -433,6 +452,31 @@ class AIScheduler:
         dest = resolve_place(leg.get("destination_query") or "", route_stops, self.planner)
         if dest is None:
             return {"error": f"Could not resolve destination: {leg.get('destination_query')!r}"}
+
+        route_short = self.gtfs.routes.get(route_id, {}).get("route_short_name", route_id)
+        origin_dist_m, nearest_origin = nearest_stop_distance_m(
+            float(origin["lat"]), float(origin["lon"]), route_stops
+        )
+        if origin_dist_m > MAX_STATION_RADIUS_M:
+            nearest_name = nearest_origin["stop_name"] if nearest_origin else "stop"
+            return {
+                "error": (
+                    f"Starting point is {round(origin_dist_m)}m from the nearest Route {route_short} "
+                    f"stop ({nearest_name}). Only locations within 350m of a station on the route are supported."
+                )
+            }
+
+        dest_dist_m, nearest_dest = nearest_stop_distance_m(
+            float(dest["lat"]), float(dest["lon"]), route_stops
+        )
+        if dest_dist_m > MAX_STATION_RADIUS_M:
+            nearest_name = nearest_dest["stop_name"] if nearest_dest else "stop"
+            return {
+                "error": (
+                    f"{dest['name']} is {round(dest_dist_m)}m from the nearest Route {route_short} "
+                    f"stop ({nearest_name}). Destinations must be within 350m of a station on the route."
+                )
+            }
 
         weather_info = self.weather.get_weather(
             origin["lat"], origin["lon"], simulate_rain=simulate_rain
@@ -689,6 +733,8 @@ class AIScheduler:
         best_rid = min(metrics, key=lambda r: metrics[r][0])
         if best_rid != default_route_id:
             _, best_dest_d, best_origin_d = metrics[best_rid]
+            if default_dest_d > MAX_STATION_RADIUS_M and best_dest_d <= MAX_STATION_RADIUS_M and best_origin_d <= MAX_STATION_RADIUS_M:
+                return best_rid
             if (default_dest_d - best_dest_d) >= 200.0 and best_origin_d <= 1500.0:
                 return best_rid
         return default_route_id

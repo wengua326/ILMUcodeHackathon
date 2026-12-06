@@ -25,7 +25,7 @@
     crossorigin=""
   />
 
-  <link rel="stylesheet" href="/static/styles.css?v=6" />
+  <link rel="stylesheet" href="/static/styles.css?v=7" />
 </head>
 <body>
   <div class="app-viewport">
@@ -142,18 +142,36 @@
       <div class="map-bottom-left">
         <div class="map-status-pill">
           <span id="map-live-dot" class="pulse-dot" aria-hidden="true"></span>
-          <span id="user-coord-hint" class="status-hint">Click map to set start point</span>
+          <span id="user-coord-hint" class="status-hint">Using your location</span>
         </div>
         <div class="map-legend-pill" aria-label="Map legend">
           <span class="legend-item"><i class="dot dot-bus"></i>Bus</span>
           <span class="legend-item"><i class="dot dot-stop"></i>Stop</span>
-          <span class="legend-item"><i class="dot dot-user"></i>You</span>
-          <span class="legend-item"><i class="dot dot-dest"></i>Dest</span>
+          <span class="legend-item">
+            <svg class="legend-ico is-user" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="7" r="4" fill="currentColor" />
+              <path d="M5 21a7 7 0 0 1 14 0" fill="currentColor" />
+            </svg>
+            You
+          </span>
+          <span class="legend-item">
+            <svg class="legend-ico is-dest" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z" fill="currentColor" />
+            </svg>
+            Dest
+          </span>
         </div>
       </div>
 
       <!-- Floating Bottom-Right Map Controls -->
       <div class="map-fab-stack">
+        <button id="btn-refresh" class="map-fab-btn" type="button" title="Refresh live map &amp; departures">
+          <svg id="refresh-ico" class="ico" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <path d="M21 3v6h-6" />
+          </svg>
+          <span class="hide-xs">Refresh</span>
+        </button>
         <button id="btn-gps-locate" class="map-fab-btn" type="button" title="Use my GPS location">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="12" cy="12" r="3" />
@@ -189,7 +207,7 @@
           <input
             id="ask-input"
             type="text"
-            placeholder='Where & when? e.g. "Perpustakaan UM 5:30pm"'
+            placeholder="To where & reach by when?"
             autocomplete="off"
             aria-label="Ask JomBas where and when you want to go"
           />
@@ -356,6 +374,18 @@
             <span id="trip-gap-text"></span>
           </div>
 
+          <!-- Schedule Accuracy / Missing Bus Anomaly Alert -->
+          <div id="schedule-anomaly-banner" class="anomaly-callout is-hidden" role="alert">
+            <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m12 3 9.5 17h-19L12 3ZM12 10v4M12 17h.01" />
+            </svg>
+            <div class="anomaly-copy">
+              <strong id="schedule-anomaly-title"></strong>
+              <span id="schedule-anomaly-msg"></span>
+            </div>
+            <button id="btn-anomaly-alt" class="anomaly-action-btn" type="button">Alternatives</button>
+          </div>
+
           <!-- Smart Nudge -->
           <div id="plan-nudge" class="nudge-callout is-hidden"></div>
 
@@ -404,6 +434,7 @@
               <div class="freq-headline">
                 <span id="freq-now-value" class="freq-now-value mono-num">Every 20 min</span>
                 <span id="freq-now-period" class="freq-now-period">Peak 1</span>
+                <span id="freq-anomaly-pill" class="freq-anomaly-pill is-hidden">Timetable alert</span>
               </div>
               <div id="freq-hours-line" class="freq-hours-line">T815 · 06:00–23:30 daily</div>
             </div>
@@ -626,6 +657,6 @@
     integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
     crossorigin=""
   ></script>
-  <script src="/static/app.js?v=6"></script>
+  <script src="/static/app.js?v=7"></script>
 </body>
 </html>

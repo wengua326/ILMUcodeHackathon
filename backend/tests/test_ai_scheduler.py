@@ -376,31 +376,68 @@ def test_any_location_geocodes_and_picks_nearest_stop_and_route(
         for shid in store.route_shapes.get("30000016", [])
         for s in store.shape_stops.get(shid, [])
     ]
+    origin = {"lat": 3.1282, "lon": 101.6512, "name": "FCSIT"}
 
-    # Arbitrary KL/PJ location resolved via geocoder -> picks nearest T815 stop + walk
+    # 1. Geocoded place within 350m of a T815 stop succeeds (~100m from FAKULTI PERNIAGAAN/PERPUSTAKAAN)
+    sample_stop = next(s for s in t815_stops if "PERPUSTAKAAN" in s["stop_name"].upper())
+    nearby_lat = sample_stop["lat"] + 0.0008  # ~89m north
+    nearby_lon = sample_stop["lon"] + 0.0005  # ~55m east (~105m total)
     with patch.object(
         scheduler.planner,
         "geocode",
-        return_value=[{"name": "Jaya One, Section 13", "lat": 3.1171, "lon": 101.6350}],
+        return_value=[{"name": "Dewan Kuliah UM Nearby", "lat": nearby_lat, "lon": nearby_lon}],
     ):
-        dest = resolve_place("Jaya One", t815_stops, scheduler.planner)
-        assert dest is not None and "Jaya One" in dest["name"]
+        dest = resolve_place("Dewan Kuliah UM Nearby", t815_stops, scheduler.planner)
+        assert dest is not None and "Dewan Kuliah" in dest["name"]
 
         leg = {
             "label": "Outbound",
-            "destination_query": "Jaya One",
+            "destination_query": "Dewan Kuliah UM Nearby",
             "target_time": None,
             "time_type": "depart_around",
             "route_hint": None,
         }
-        origin = {"lat": 3.1282, "lon": 101.6512, "name": "FCSIT"}
         plan = scheduler.plan_leg("30000016", leg, origin, now_ts=now)
 
     assert "error" not in plan
     assert plan["alighting_stop_name"]
     assert plan["alight_walk_m"] > 0
 
-    # Auto-route selection: Pantai Hillpark is directly on T789, >1.5 km from T815
+    # 2. Place > 350m from nearest route stop is rejected (Jaya One ~637m away)
+    with patch.object(
+        scheduler.planner,
+        "geocode",
+        return_value=[{"name": "Jaya One, Section 13", "lat": 3.1171, "lon": 101.6350}],
+    ):
+        far_leg = {
+            "label": "Outbound",
+            "destination_query": "Jaya One",
+            "target_time": None,
+            "time_type": "depart_around",
+            "route_hint": None,
+        }
+        far_plan = scheduler.plan_leg("30000016", far_leg, origin, now_ts=now)
+    assert "error" in far_plan
+    assert "350m" in far_plan["error"]
+
+    # 3. Starting origin > 350m from nearest route stop is also rejected
+    far_origin = {"lat": 3.1579, "lon": 101.7116, "name": "KLCC"}
+    far_origin_plan = scheduler.plan_leg(
+        "30000016",
+        {
+            "label": "Outbound",
+            "destination_query": "perpustakaan um",
+            "target_time": None,
+            "time_type": "depart_around",
+            "route_hint": None,
+        },
+        far_origin,
+        now_ts=now,
+    )
+    assert "error" in far_origin_plan
+    assert "350m" in far_origin_plan["error"]
+
+    # 4. Auto-route selection: Pantai Hillpark is directly on T789, >1.5 km from T815
     origin_um = {"lat": 3.1211, "lon": 101.6536, "name": "Perpustakaan UM"}
     chosen_route = scheduler.pick_best_route(
         ["30000016", "T7890"], "pantai hillpark", origin_um, default_route_id="30000016"

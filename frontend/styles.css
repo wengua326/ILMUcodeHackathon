@@ -746,6 +746,15 @@ button:not(:disabled):active,
 .dot-user { background: #ea580c; }
 .dot-dest { background: var(--emerald); }
 
+.legend-ico {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.legend-ico.is-user { color: #ea580c; }
+.legend-ico.is-dest { color: var(--emerald); }
+
 .map-fab-stack {
   position: absolute;
   bottom: 24px;
@@ -776,6 +785,14 @@ button:not(:disabled):active,
 
 .map-fab-btn:hover {
   background: #ffffff;
+}
+
+@keyframes jombas-spin {
+  to { transform: rotate(360deg); }
+}
+
+.map-fab-btn.is-spinning .ico {
+  animation: jombas-spin 0.7s linear infinite;
 }
 
 /* Map Custom Markers */
@@ -812,6 +829,19 @@ button:not(:disabled):active,
   box-shadow: 0 0 0 4px rgba(234, 88, 12, 0.22), 0 2px 8px rgba(15, 23, 42, 0.25);
 }
 
+.user-person-marker {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #ea580c;
+  border: 2.5px solid #ffffff;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 0 5px rgba(234, 88, 12, 0.2), 0 3px 10px rgba(15, 23, 42, 0.28);
+}
+
 .dest-pin-badge {
   width: 16px;
   height: 16px;
@@ -819,6 +849,16 @@ button:not(:disabled):active,
   background: var(--emerald);
   border: 3px solid #ffffff;
   box-shadow: 0 0 0 4px rgba(11, 138, 94, 0.22), 0 2px 8px rgba(15, 23, 42, 0.25);
+}
+
+.dest-pin-marker {
+  width: 28px;
+  height: 36px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  color: var(--emerald);
+  filter: drop-shadow(0 3px 6px rgba(15, 23, 42, 0.32));
 }
 
 .bus-popup-head {
@@ -1095,6 +1135,15 @@ button:not(:disabled):active,
 
 .dest-result-item:hover {
   background: var(--bg-subtle);
+}
+
+.dest-result-item.is-out-of-range {
+  opacity: 0.58;
+}
+
+.dest-result-item.is-out-of-range .dest-sub {
+  color: var(--amber-ink);
+  font-weight: 600;
 }
 
 .dest-name {
@@ -1503,6 +1552,62 @@ button:not(:disabled):active,
   font-weight: 600;
 }
 
+.anomaly-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--amber-bg);
+  border: 1px solid var(--amber-border);
+  border-left: 3.5px solid var(--amber);
+  color: var(--amber-ink);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.anomaly-callout.is-high {
+  background: var(--crimson-bg);
+  border-color: rgba(200, 40, 41, 0.24);
+  border-left-color: var(--crimson);
+  color: var(--crimson-ink);
+}
+
+.anomaly-callout .ico {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.anomaly-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.anomaly-copy strong {
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.anomaly-action-btn {
+  flex-shrink: 0;
+  align-self: center;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid currentColor;
+  background: rgba(255, 255, 255, 0.72);
+  color: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.anomaly-action-btn:hover {
+  background: #ffffff;
+}
+
 .nudge-callout {
   padding: 8px 11px;
   border-radius: var(--radius-sm);
@@ -1697,6 +1802,16 @@ button:not(:disabled):active,
   border-radius: var(--radius-pill);
   background: var(--cobalt-tint);
   color: var(--cobalt);
+}
+
+.freq-anomaly-pill {
+  font-size: 0.71rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--crimson-bg);
+  border: 1px solid rgba(200, 40, 41, 0.24);
+  color: var(--crimson-ink);
 }
 
 .freq-hours-line {

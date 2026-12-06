@@ -4,15 +4,19 @@
    ========================================================================== */
 
 (() => {
+  const MAX_STATION_RADIUS_M = 350;
+
   const state = {
     routeId: "30000016",
     stopId: "12000802",
     userLat: 3.1282,
     userLon: 101.6512,
+    locationSource: "default", // "gps" | "default"
     demoMode: false,
     replayTick: 0,
     replayPlaying: true,
     simulateRain: false,
+    isRefreshing: false,
     // Trip planner state
     destination: null, // {type: 'stop'|'place', stop_id?, lat?, lon?, name}
     departTime: null, // MYT HH:MM
@@ -51,6 +55,7 @@
     // Data caches & timers
     routes: [],
     stops: [],
+    routeStopsByRoute: {},
     lastEtaResponse: null,
     lastPlanResponse: null,
     autoPollTimer: null,
@@ -94,10 +99,13 @@
     state.departTime = `${String(mytNow.getHours()).padStart(2, "0")}:${String(mytNow.getMinutes()).padStart(2, "0")}`;
     $("depart-time-input").value = state.departTime;
 
-    await loadRoutes();
+    await Promise.all([loadRoutes(), preloadAllowedRouteStops()]);
     await selectRoute(state.routeId, state.stopId);
     await loadSchedule();
     startAutoRefresh();
+
+    // Default starting position to real GPS when available & within 350m of a route stop
+    requestUserGPS({ auto: true });
 
     // Ensure Leaflet fills viewport cleanly after layout settle
     setTimeout(() => map?.invalidateSize(), 120);
@@ -120,10 +128,6 @@
     walkLineLayer = L.layerGroup().addTo(map);
     walkFromAlightLayer = L.layerGroup().addTo(map);
     busMarkersLayer = L.layerGroup().addTo(map);
-
-    map.on("click", (e) => {
-      setUserLocation(e.latlng.lat, e.latlng.lng);
-    });
 
     window.addEventListener("resize", () => {
       map?.invalidateSize();
@@ -283,6 +287,7 @@
 
     // Missed-bus rescue modal
     $("btn-missed-bus").addEventListener("click", () => setAltModal(!state.altModalOpen));
+    $("btn-anomaly-alt")?.addEventListener("click", () => setAltModal(true));
     $("btn-close-alt").addEventListener("click", () => setAltModal(false));
     $("alt-backdrop").addEventListener("click", () => setAltModal(false));
 
@@ -349,7 +354,8 @@
     });
 
     // Map controls
-    $("btn-gps-locate").addEventListener("click", requestUserGPS);
+    $("btn-refresh").addEventListener("click", forceRefreshApp);
+    $("btn-gps-locate").addEventListener("click", () => requestUserGPS({ auto: false }));
     $("btn-recenter").addEventListener("click", recenterMap);
     $("btn-jump-live").addEventListener("click", jumpToActiveLiveRoute);
 
@@ -940,6 +946,7 @@
       const shapeData = await shapeRes.json();
 
       state.stops = stopsData.stops || [];
+      state.routeStopsByRoute[state.routeId] = state.stops;
       if (!state.manualBoardingStopId) {
         renderStopAuto(stopsData.stops || [], preferredStopId);
       }
@@ -1002,7 +1009,8 @@
       const shouldHighlight =
         data.decision?.state === "too_late" ||
         (planRes?.match?.stop_wait_min ?? 0) > 20 ||
-        (data.upcoming_buses || []).length === 0;
+        (data.upcoming_buses || []).length === 0 ||
+        Boolean(data.schedule_anomaly);
       $("btn-missed-bus").classList.toggle("is-attention", shouldHighlight);
 
       const nowMyt = new Date(
@@ -1355,6 +1363,38 @@
     });
   }
 
+  function nearestStopInfo(lat, lon, stops = state.stops) {
+    if (!stops || !stops.length || lat == null || lon == null) {
+      return { stop: null, distM: Infinity };
+    }
+    let bestStop = null;
+    let bestDist = Infinity;
+    for (const s of stops) {
+      const d = distanceMeters(lat, lon, s.lat, s.lon);
+      if (d < bestDist) {
+        bestDist = d;
+        bestStop = s;
+      }
+    }
+    return { stop: bestStop, distM: bestDist };
+  }
+
+  async function preloadAllowedRouteStops() {
+    await Promise.all(
+      Array.from(ALLOWED_ROUTE_IDS).map(async (rid) => {
+        if (state.routeStopsByRoute[rid]?.length) return;
+        try {
+          const res = await fetch(`/api/routes/${encodeURIComponent(rid)}/stops`);
+          if (!res.ok) return;
+          const data = await res.json();
+          state.routeStopsByRoute[rid] = data.stops || [];
+        } catch (err) {
+          console.warn("Could not preload stops for", rid, err);
+        }
+      })
+    );
+  }
+
   function applyQuickDestination(query) {
     const qLower = query.toLowerCase();
     const match =
@@ -1370,8 +1410,9 @@
     state.departTime = `${String(mytNow.getHours()).padStart(2, "0")}:${String(mytNow.getMinutes()).padStart(2, "0")}`;
     $("depart-time-input").value = state.departTime;
     renderTripTabs();
-    chooseDestination({ type: "place", name: match.name, lat: match.lat, lon: match.lon }, match.name);
-    showToast(`Routing to ${match.name}`);
+    if (chooseDestination({ type: "place", name: match.name, lat: match.lat, lon: match.lon }, match.name)) {
+      showToast(`Routing to ${match.name}`);
+    }
   }
 
   async function searchDestinations(q) {
@@ -1425,6 +1466,19 @@
         seen.add(key);
         return true;
       })
+      .map((r) => {
+        const info = nearestStopInfo(r.lat, r.lon, state.stops);
+        const distM = Number.isFinite(info.distM) ? Math.round(info.distM) : null;
+        const outOfRange = distM != null && distM > MAX_STATION_RADIUS_M;
+        let sub = r.sub;
+        if (distM != null && info.stop) {
+          sub = outOfRange
+            ? `${distM}m from ${info.stop.stop_name} · Outside 350m limit`
+            : `${distM}m from ${info.stop.stop_name}`;
+        }
+        return { ...r, sub, nearestDistM: distM, outOfRange };
+      })
+      .sort((a, b) => Number(Boolean(a.outOfRange)) - Number(Boolean(b.outOfRange)))
       .slice(0, 7);
 
     renderDestResults(results, q);
@@ -1442,12 +1496,16 @@
     results.forEach((r) => {
       const item = document.createElement("button");
       item.type = "button";
-      item.className = `dest-result-item is-${r.type}`;
+      item.className = `dest-result-item is-${r.type} ${r.outOfRange ? "is-out-of-range" : ""}`;
       item.innerHTML = `
         <span class="dest-name">${escapeHtml(r.name)}</span>
         <span class="dest-sub">${escapeHtml(r.sub)}</span>
       `;
       item.addEventListener("click", () => {
+        if (r.outOfRange) {
+          chooseDestination(r, q);
+          return;
+        }
         state.activeScheduledId = null;
         renderTripTabs();
         chooseDestination(r, q);
@@ -1462,6 +1520,27 @@
   }
 
   function chooseDestination(r, sourceQuery) {
+    if (r && r.lat != null && r.lon != null && state.stops.length) {
+      const info = nearestStopInfo(r.lat, r.lon, state.stops);
+      if (info.distM > MAX_STATION_RADIUS_M) {
+        const currentCode = routeShortNameFor(state.routeId);
+        let otherRouteHint = "";
+        for (const rid of ALLOWED_ROUTE_IDS) {
+          if (rid === state.routeId) continue;
+          const otherStops = state.routeStopsByRoute[rid] || [];
+          const otherInfo = nearestStopInfo(r.lat, r.lon, otherStops);
+          if (otherInfo.distM <= MAX_STATION_RADIUS_M) {
+            otherRouteHint = ` — switch to ${routeShortNameFor(rid)} (${Math.round(otherInfo.distM)}m from ${otherInfo.stop.stop_name})`;
+            break;
+          }
+        }
+        showToast(
+          `${r.name} is ${Math.round(info.distM)}m from the nearest ${currentCode} stop (max 350m allowed${otherRouteHint}).`,
+          "warn"
+        );
+        return false;
+      }
+    }
     state.destination = { ...r, sourceInput: sourceQuery };
     state.bellTriggered = false;
     dismissBell();
@@ -1470,6 +1549,7 @@
     hideDestResults();
     drawDestinationMarker();
     refreshEta();
+    return true;
   }
 
   function clearDestination(refocus) {
@@ -1491,9 +1571,15 @@
     destMarker = L.marker(pos, {
       icon: L.divIcon({
         className: "",
-        html: '<div class="dest-pin-badge"></div>',
-        iconSize: [16, 16],
-        iconAnchor: [8, 8],
+        html: `<div class="dest-pin-marker" aria-hidden="true">
+          <svg viewBox="0 0 24 30" width="28" height="36">
+            <path d="M12 1C6.48 1 2 5.48 2 11c0 7.15 10 18 10 18s10-10.85 10-18c0-5.52-4.48-10-10-10z" fill="#0b8a5e" stroke="#ffffff" stroke-width="2"/>
+            <circle cx="12" cy="11" r="3.6" fill="#ffffff"/>
+          </svg>
+        </div>`,
+        iconSize: [28, 36],
+        iconAnchor: [14, 34],
+        tooltipAnchor: [0, -32],
       }),
       zIndexOffset: 700,
     })
@@ -1511,8 +1597,9 @@
 
     const isReplay = data.mode === "replay";
     $("map-live-dot").classList.toggle("is-replay", isReplay);
+    const locText = state.locationSource === "gps" ? "Your GPS location" : "Using your location";
     $("user-coord-hint").textContent =
-      `${isReplay ? "Replay" : "Live"} · ${data.generated_at_myt} · Tap map to move pin`;
+      `${isReplay ? "Replay" : "Live"} · ${data.generated_at_myt} · ${locText}`;
 
     const anyLiveRoute = state.routes.find(
       (r) => r.live_bus_count > 0 && r.route_id !== state.routeId
@@ -1522,7 +1609,26 @@
       !(data.mode === "live" && count === 0 && Boolean(anyLiveRoute))
     );
 
+    renderScheduleAnomaly(data.schedule_anomaly || null);
     renderBusList(data);
+  }
+
+  function renderScheduleAnomaly(anomaly) {
+    const banner = $("schedule-anomaly-banner");
+    const pill = $("freq-anomaly-pill");
+    if (!banner || !pill) return;
+    if (!anomaly) {
+      banner.classList.add("is-hidden");
+      banner.classList.remove("is-high");
+      pill.classList.add("is-hidden");
+      return;
+    }
+    banner.classList.toggle("is-high", anomaly.severity === "high");
+    $("schedule-anomaly-title").textContent = anomaly.title || "Timetable discrepancy detected";
+    $("schedule-anomaly-msg").textContent = anomaly.message || "";
+    banner.classList.remove("is-hidden");
+    pill.textContent = anomaly.scheduled_myt ? `${anomaly.scheduled_myt} missing/late` : "Timetable alert";
+    pill.classList.remove("is-hidden");
   }
 
   function renderBusList(data) {
@@ -1667,23 +1773,25 @@
 
   function drawUserMarker() {
     if (userMarker) map.removeLayer(userMarker);
+    const label = state.locationSource === "gps" ? "Your location (GPS)" : "Your location";
     userMarker = L.marker([state.userLat, state.userLon], {
-      draggable: true,
+      draggable: false,
       icon: L.divIcon({
         className: "",
-        html: '<div class="user-pin-badge"></div>',
-        iconSize: [16, 16],
-        iconAnchor: [8, 8],
+        html: `<div class="user-person-marker" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="17" height="17">
+            <circle cx="12" cy="7" r="3.6" fill="#ffffff"/>
+            <path d="M5.5 20.5a6.5 6.5 0 0 1 13 0" fill="#ffffff"/>
+          </svg>
+        </div>`,
+        iconSize: [30, 30],
+        iconAnchor: [15, 15],
+        tooltipAnchor: [0, -16],
       }),
       zIndexOffset: 600,
     })
-      .bindTooltip("Your starting point (drag to adjust)", { direction: "top" })
+      .bindTooltip(label, { direction: "top" })
       .addTo(map);
-
-    userMarker.on("dragend", () => {
-      const pos = userMarker.getLatLng();
-      setUserLocation(pos.lat, pos.lng);
-    });
   }
 
   function drawWalkGeometryFromPlan(plan) {
@@ -2829,34 +2937,123 @@
     $("replay-tick-label").textContent = `T+${m}m ${String(s).padStart(2, "0")}s`;
   }
 
-  function setUserLocation(lat, lon) {
+  function setUserLocation(lat, lon, source = "default") {
     state.userLat = Number(lat.toFixed(5));
     state.userLon = Number(lon.toFixed(5));
+    state.locationSource = source;
     state.manualBoardingStopId = null;
     $("btn-reset-stop").classList.add("is-hidden");
     drawUserMarker();
     refreshEta();
   }
 
-  function requestUserGPS() {
+  function requestUserGPS(options = {}) {
+    const { auto = false } = options;
     if (!navigator.geolocation) {
-      showToast("Geolocation unavailable — tap the map to place your pin.", "warn");
+      if (!auto) {
+        showToast("Geolocation unavailable — using default UM stop", "warn");
+      }
       return;
     }
     $("gps-btn-label").textContent = "Locating…";
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        $("gps-btn-label").textContent = "GPS On";
-        setUserLocation(pos.coords.latitude, pos.coords.longitude);
-        recenterMap();
-        showToast("Starting pin updated from GPS");
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lon = pos.coords.longitude;
+        await preloadAllowedRouteStops();
+
+        const currentInfo = nearestStopInfo(lat, lon, state.stops);
+        if (currentInfo.distM <= MAX_STATION_RADIUS_M) {
+          $("gps-btn-label").textContent = "GPS On";
+          setUserLocation(lat, lon, "gps");
+          if (!auto) {
+            recenterMap();
+            showToast("Using your GPS location");
+          }
+          return;
+        }
+
+        // Check if GPS is within 350m of another allowed route (T815 <-> T789)
+        let bestAltRid = null;
+        let bestAltDist = Infinity;
+        for (const rid of ALLOWED_ROUTE_IDS) {
+          if (rid === state.routeId) continue;
+          const info = nearestStopInfo(lat, lon, state.routeStopsByRoute[rid] || []);
+          if (info.distM < bestAltDist) {
+            bestAltDist = info.distM;
+            bestAltRid = rid;
+          }
+        }
+
+        if (bestAltRid && bestAltDist <= MAX_STATION_RADIUS_M) {
+          $("gps-btn-label").textContent = "GPS On";
+          state.userLat = Number(lat.toFixed(5));
+          state.userLon = Number(lon.toFixed(5));
+          state.locationSource = "gps";
+          state.manualBoardingStopId = null;
+          state.activeScheduledId = null;
+          state.hasFitBoundsForRoute = null;
+          state.routeId = bestAltRid;
+          renderTripTabs();
+          await selectRoute(bestAltRid, null);
+          if (!auto) recenterMap();
+          showToast(`Switched to Route ${routeShortNameFor(bestAltRid)} near your GPS location`);
+          return;
+        }
+
+        const minOverall = Math.min(currentInfo.distM, bestAltDist);
+        $("gps-btn-label").textContent = "GPS";
+        const distNote = Number.isFinite(minOverall)
+          ? `${Math.round(minOverall)}m away`
+          : "out of range";
+        showToast(
+          `Your GPS is ${distNote} (>350m from T815/T789 stops). Keeping default campus stop.`,
+          "warn"
+        );
       },
       () => {
         $("gps-btn-label").textContent = "GPS";
-        showToast("GPS denied — tap anywhere on the map to move your pin", "warn");
+        if (!auto) {
+          showToast("Location permission unavailable — using default UM stop", "warn");
+        }
       },
       { enableHighAccuracy: true, timeout: 7000 }
     );
+  }
+
+  async function forceRefreshApp() {
+    if (state.isRefreshing) return;
+    state.isRefreshing = true;
+    const btn = $("btn-refresh");
+    btn?.classList.add("is-spinning");
+    try {
+      await loadRoutes();
+      const [stopsRes, shapeRes] = await Promise.all([
+        fetch(`/api/routes/${encodeURIComponent(state.routeId)}/stops`),
+        fetch(`/api/routes/${encodeURIComponent(state.routeId)}/shape`),
+      ]);
+      if (stopsRes.ok) {
+        const stopsData = await stopsRes.json();
+        state.stops = stopsData.stops || [];
+        state.routeStopsByRoute[state.routeId] = state.stops;
+      }
+      if (shapeRes.ok) {
+        const shapeData = await shapeRes.json();
+        drawRouteGeometry(shapeData.shapes || []);
+      }
+      drawUserMarker();
+      if (state.destination) drawDestinationMarker();
+      renderFrequencyCard();
+      await Promise.all([refreshEta(), loadSchedule()]);
+      map?.invalidateSize();
+      showToast("Refreshed live map & departures");
+    } catch (err) {
+      console.error("Manual refresh failed", err);
+      showToast("Could not refresh right now — retrying", "warn");
+    } finally {
+      state.isRefreshing = false;
+      btn?.classList.remove("is-spinning");
+    }
   }
 
   async function jumpToActiveLiveRoute() {

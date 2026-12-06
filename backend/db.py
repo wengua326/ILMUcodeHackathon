@@ -279,6 +279,26 @@ class Database:
                 ),
             )
 
+    def has_recent_stop_arrival(
+        self,
+        route_id: str,
+        stop_id: str,
+        since_ts: int,
+        until_ts: int,
+    ) -> bool:
+        """Return True if a bus arrival at (route_id, stop_id) was observed in [since_ts, until_ts]."""
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT 1 FROM stop_arrivals
+                WHERE route_id = ? AND stop_id = ?
+                  AND observed_at >= ? AND observed_at <= ?
+                LIMIT 1
+                """,
+                (route_id, stop_id, since_ts, until_ts),
+            ).fetchone()
+        return row is not None
+
     def get_historical_reliability(
         self,
         route_id: str,

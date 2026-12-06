@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import time
+from datetime import datetime
 from pathlib import Path
 
 import pytest
+
+from backend.config import MYT
 
 from backend.db import Database
 from backend.eta_engine import (
@@ -210,3 +213,44 @@ def test_real_mrtfeeder_gtfs_static_and_rt_smoke(tmp_path: Path):
     assert replay_res["mode"] == "replay"
     assert len(replay_res["upcoming_buses"]) >= 1
     assert replay_res["decision"]["state"] in ("wait", "get_ready", "leave_now", "too_late")
+
+
+def test_schedule_anomaly_missing_untracked_and_suppression(tmp_path: Path):
+    """Detect overdue missing bus (e.g. 21:00 slot at 21:08), untracked slot, and observed suppression."""
+    db = Database(tmp_path / "anomaly.db")
+    gtfs = _build_synthetic_gtfs()
+    gtfs.scheduled_times[("T7890", "STOP_B", "weekday")] = [
+        "20:30:00",
+        "21:00:00",
+        "21:30:00",
+    ]
+    rt = GTFSRealtimeClient()
+    engine = ETAEngine(gtfs, rt, DummyWeather(), DummyWalking(), db)
+
+    # 1. Monday 21:08 MYT: 20:30 bus ran normally, but 21:00 bus is 8 min overdue with 0 live buses
+    ts_2031 = int(datetime(2026, 12, 7, 20, 31, tzinfo=MYT).timestamp())
+    db.record_stop_arrival("T7890", "STOP_B", "trip_north_0", "B0", ts_2031)
+    ts_2108 = int(datetime(2026, 12, 7, 21, 8, tzinfo=MYT).timestamp())
+    res_missing = engine.evaluate("T7890", "STOP_B", 3.1095, 101.660, now_ts=ts_2108)
+    anom = res_missing["schedule_anomaly"]
+    assert anom is not None
+    assert anom["type"] == "missing_bus"
+    assert anom["scheduled_myt"] == "21:00"
+    assert "21:00" in anom["title"]
+
+    # 2. If a real bus arrival was observed at 21:01 MYT, no missing_bus alert fires
+    ts_2101 = int(datetime(2026, 12, 7, 21, 1, tzinfo=MYT).timestamp())
+    db.record_stop_arrival("T7890", "STOP_B", "trip_north_1", "B1", ts_2101)
+    res_ok = engine.evaluate("T7890", "STOP_B", 3.1095, 101.660, now_ts=ts_2108)
+    assert res_ok["schedule_anomaly"] is None
+
+    # 3. Monday 20:53 MYT (7 min before 21:00 slot) with 0 live GPS buses -> untracked_upcoming
+    ts_2053 = int(datetime(2026, 12, 7, 20, 53, tzinfo=MYT).timestamp())
+    res_untracked = engine.evaluate("T7890", "STOP_B", 3.1095, 101.660, now_ts=ts_2053)
+    anom_up = res_untracked["schedule_anomaly"]
+    assert anom_up is not None
+    assert anom_up["type"] == "untracked_upcoming"
+    assert anom_up["scheduled_myt"] == "21:00"
+
+    # 4. demo_mode=True suppresses anomaly alerts
+    assert engine.detect_schedule_anomaly("T7890", "STOP_B", ts_2108, [], demo_mode=True) is None
