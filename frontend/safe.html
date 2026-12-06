@@ -3,31 +3,36 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>JomBas · Safe Ride Status</title>
-  <meta name="description" content="Live safe ride status for a JomBas commuter." />
+  <title>JomBas · Safe Ride Live Location</title>
+  <meta name="description" content="Live location tracking shared from JomBas." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
-    href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Space+Grotesk:wght@600;700&display=swap"
+    href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap"
     rel="stylesheet"
+  />
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
   />
   <style>
     :root {
-      --ink-primary: #0f172a;
-      --ink-secondary: #475569;
-      --ink-muted: #64748b;
-      --border: #e2e8f0;
+      --ink-primary: #111827;
+      --ink-secondary: #4b5563;
+      --ink-muted: #6b7280;
+      --border: rgba(15, 23, 42, 0.1);
       --blue: #0057b8;
-      --emerald: #047857;
-      --amber: #b45309;
-      --red: #dc2626;
+      --emerald: #0b8a5e;
+      --emerald-bg: #ecfdf5;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: "DM Sans", system-ui, sans-serif;
-      background: #f3f5f8;
+      background: #f5f6f8;
       color: var(--ink-primary);
-      min-height: 100vh;
+      min-height: 100dvh;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -35,134 +40,247 @@
     }
     .card {
       width: 100%;
-      max-width: 480px;
+      max-width: 520px;
       background: #fff;
       border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 24px;
-      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+      border-radius: 18px;
+      padding: 20px;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
     }
     .brand {
       display: flex;
       align-items: center;
-      gap: 8px;
-      margin-bottom: 18px;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .brand-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
     }
     .brand-mark {
-      width: 30px; height: 30px;
+      width: 30px;
+      height: 30px;
       background: var(--blue);
       color: #fff;
       border-radius: 8px;
-      display: flex; align-items: center; justify-content: center;
-      font-family: "Space Grotesk", sans-serif;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "Plus Jakarta Sans", sans-serif;
       font-weight: 700;
       font-size: 0.8rem;
     }
-    .brand-name { font-weight: 700; font-size: 1rem; }
-    .status-badge {
+    .brand-name {
+      font-family: "Plus Jakarta Sans", sans-serif;
+      font-weight: 700;
+      font-size: 1rem;
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 700;
+    }
+    .status-pill.is-live {
+      background: var(--emerald-bg);
+      color: var(--emerald);
+    }
+    .status-pill.is-ended {
+      background: #f1f5f9;
+      color: var(--ink-muted);
+    }
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .safe-map {
+      width: 100%;
+      height: 300px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      overflow: hidden;
+      background: #e5e7eb;
+    }
+    .person-pin {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: #ea580c;
+      border: 2.5px solid #ffffff;
+      color: #ffffff;
       display: flex;
       align-items: center;
-      gap: 10px;
-      padding: 14px;
-      border-radius: 12px;
-      font-weight: 700;
-      font-size: 1.1rem;
-      margin-bottom: 16px;
+      justify-content: center;
+      box-shadow: 0 0 0 5px rgba(234, 88, 12, 0.22), 0 3px 10px rgba(15, 23, 42, 0.28);
     }
-    .status-badge.is-active { background: #ecfdf5; color: var(--emerald); }
-    .status-badge.is-arrived { background: #eff6ff; color: var(--blue); }
-    .status-badge.is-overdue { background: #fef3c7; color: var(--amber); }
-    .status-badge.is-ended { background: #f1f5f9; color: var(--ink-muted); }
-    .status-dot {
-      width: 12px; height: 12px; border-radius: 50%;
-      background: currentColor;
+    .meta-rows {
+      display: flex;
+      flex-direction: column;
+      border-top: 1px solid var(--border);
     }
     .row {
       display: flex;
       justify-content: space-between;
-      gap: 10px;
-      padding: 10px 0;
+      gap: 12px;
+      padding: 9px 0;
       border-bottom: 1px solid var(--border);
-      font-size: 0.9rem;
+      font-size: 0.88rem;
     }
-    .row:last-of-type { border-bottom: none; }
     .row-key { color: var(--ink-muted); }
     .row-val { font-weight: 600; text-align: right; }
+    .gmaps-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 40px;
+      border-radius: 10px;
+      background: var(--blue);
+      color: #ffffff;
+      font-size: 0.88rem;
+      font-weight: 600;
+      text-decoration: none;
+    }
     .refresh-note {
-      margin-top: 14px;
-      font-size: 0.75rem;
+      font-size: 0.74rem;
       color: var(--ink-muted);
       text-align: center;
       font-family: "JetBrains Mono", monospace;
     }
     .error-box {
       text-align: center;
-      padding: 30px 10px;
-      color: var(--ink-muted);
+      padding: 32px 12px;
+      color: var(--ink-secondary);
+      font-size: 0.9rem;
     }
-    .error-box strong { color: var(--ink-primary); font-size: 1.1rem; }
+    .error-box strong { color: var(--ink-primary); font-size: 1.05rem; }
   </style>
 </head>
 <body>
   <div class="card">
     <div class="brand">
-      <span class="brand-mark">JB</span>
-      <span class="brand-name">JomBas · Safe Ride</span>
+      <div class="brand-left">
+        <span class="brand-mark">JB</span>
+        <span class="brand-name">JomBas · Safe Ride Live</span>
+      </div>
+      <span id="status-pill" class="status-pill is-live">
+        <span class="status-dot"></span>
+        <span id="status-label">Connecting…</span>
+      </span>
     </div>
-    <div id="content">
-      <div class="status-badge is-active"><span class="status-dot"></span> Loading ride status…</div>
+
+    <div id="map-wrap">
+      <div id="safe-map" class="safe-map" aria-label="Live commuter map"></div>
     </div>
-    <div class="refresh-note">auto-refreshes every 15s</div>
+
+    <div id="details" class="meta-rows"></div>
+    <a id="gmaps-link" class="gmaps-btn" href="#" target="_blank" rel="noopener" style="display:none;">
+      Open in Google Maps ↗
+    </a>
+    <div class="refresh-note">Updates live every 5s</div>
   </div>
 
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
   <script>
     (() => {
       const token = window.location.pathname.split("/").pop();
-      const content = document.getElementById("content");
+      const statusPill = document.getElementById("status-pill");
+      const statusLabel = document.getElementById("status-label");
+      const details = document.getElementById("details");
+      const gmapsLink = document.getElementById("gmaps-link");
+      const mapWrap = document.getElementById("map-wrap");
 
-      const fmtStatus = (ride) => {
-        if (ride.status === "arrived_safe") {
-          return { cls: "is-arrived", icon: "✅", label: "Arrived safely" };
-        }
-        if (ride.status === "ended") {
-          return { cls: "is-ended", icon: "🚌", label: "Ride ended" };
-        }
-        if (ride.is_overdue) {
-          return { cls: "is-overdue", icon: "⚠️", label: "Overdue check-in" };
-        }
-        return { cls: "is-active", icon: "🟢", label: "On the bus" };
-      };
+      let map = null;
+      let marker = null;
+      let trail = null;
+      const trailCoords = [];
 
-      const render = (ride) => {
-        const s = fmtStatus(ride);
+      function ensureMap(lat, lon) {
+        if (!map) {
+          map = L.map("safe-map", { center: [lat, lon], zoom: 16 });
+          L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+            attribution: "&copy; OpenStreetMap",
+            maxZoom: 19,
+          }).addTo(map);
+          trail = L.polyline([], { color: "#ea580c", weight: 3.5, opacity: 0.75 }).addTo(map);
+          marker = L.marker([lat, lon], {
+            icon: L.divIcon({
+              className: "",
+              html: '<div class="person-pin"><svg viewBox="0 0 24 24" width="17" height="17"><circle cx="12" cy="7" r="3.6" fill="#fff"/><path d="M5.5 20.5a6.5 6.5 0 0 1 13 0" fill="#fff"/></svg></div>',
+              iconSize: [30, 30],
+              iconAnchor: [15, 15],
+            }),
+          }).addTo(map);
+        } else {
+          marker.setLatLng([lat, lon]);
+          map.panTo([lat, lon], { animate: true });
+        }
+        const prev = trailCoords[trailCoords.length - 1];
+        if (!prev || prev[0] !== lat || prev[1] !== lon) {
+          trailCoords.push([lat, lon]);
+          trail.setLatLngs(trailCoords);
+        }
+      }
+
+      function render(ride) {
+        const isEnded = ride.status === "ended" || ride.status === "arrived_safe";
+        statusPill.className = `status-pill ${isEnded ? "is-ended" : "is-live"}`;
+        const ageSec = ride.updated_at
+          ? Math.max(0, Math.round(Date.now() / 1000 - ride.updated_at))
+          : 0;
+        statusLabel.textContent = isEnded
+          ? "Sharing ended"
+          : ageSec < 15
+            ? "Live now"
+            : `Updated ${ageSec}s ago`;
+
+        const hasCoords = ride.last_lat != null && ride.last_lon != null;
+        if (hasCoords) {
+          mapWrap.style.display = "block";
+          ensureMap(ride.last_lat, ride.last_lon);
+          gmapsLink.href = `https://maps.google.com/?q=${ride.last_lat},${ride.last_lon}`;
+          gmapsLink.style.display = "inline-flex";
+        } else {
+          mapWrap.style.display = "none";
+          gmapsLink.style.display = "none";
+        }
+
         const rows = [
           ["Route", ride.route_short_name || "—"],
           ["Bus Plate", ride.license_plate || "—"],
-          ["From", ride.boarding_stop || "—"],
-          ["To", ride.alighting_stop || "—"],
-          ["ETA", ride.eta_arrival_myt || "—"],
-        ]
-          .map(
-            ([k, v]) =>
-              `<div class="row"><span class="row-key">${k}</span><span class="row-val">${String(v)}</span></div>`
-          )
+          ["Coordinates", hasCoords ? `${ride.last_lat.toFixed(5)}, ${ride.last_lon.toFixed(5)}` : "Waiting for GPS…"],
+        ];
+        details.innerHTML = rows
+          .map(([k, v]) => `<div class="row"><span class="row-key">${k}</span><span class="row-val">${v}</span></div>`)
           .join("");
-        content.innerHTML = `
-          <div class="status-badge ${s.cls}"><span>${s.icon}</span> ${s.label}</div>
-          ${rows}
-        `;
-      };
+      }
 
-      const renderError = () => {
-        content.innerHTML = `
+      function renderError() {
+        statusPill.className = "status-pill is-ended";
+        statusLabel.textContent = "Expired";
+        mapWrap.style.display = "none";
+        gmapsLink.style.display = "none";
+        details.innerHTML = `
           <div class="error-box">
-            <strong>Ride link not found</strong><br/><br/>
-            This safe-ride link has expired (links last 4 hours) or was never shared.
+            <strong>Live location link ended or expired</strong><br/><br/>
+            Links automatically expire after 4 hours.
           </div>
         `;
-      };
+      }
 
-      const fetchStatus = async () => {
+      async function fetchStatus() {
         try {
           const res = await fetch(`/api/safe-rides/${encodeURIComponent(token)}`);
           if (!res.ok) {
@@ -171,12 +289,12 @@
           }
           render(await res.json());
         } catch (err) {
-          console.error("safe ride fetch error", err);
+          console.error("live location fetch error", err);
         }
-      };
+      }
 
       fetchStatus();
-      setInterval(fetchStatus, 15000);
+      setInterval(fetchStatus, 5000);
     })();
   </script>
 </body>
