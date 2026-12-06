@@ -1917,15 +1917,15 @@ button:not(:disabled):active,
 }
 
 .action-btn.is-attention {
-  background: var(--amber-bg);
-  border-color: var(--amber-border);
-  color: var(--amber-ink);
+  background: #f8fafc;
+  border-color: rgba(0, 87, 184, 0.28);
+  color: var(--cobalt-dark);
 }
 
 .action-btn.is-night {
-  background: var(--night-bg);
-  border-color: var(--night-bg);
-  color: #ffffff;
+  background: #f1f5f9;
+  border-color: var(--hairline-strong);
+  color: var(--ink-primary);
 }
 
 /* ==========================================================================

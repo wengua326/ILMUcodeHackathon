@@ -25,7 +25,7 @@
     crossorigin=""
   />
 
-  <link rel="stylesheet" href="/static/styles.css?v=9" />
+  <link rel="stylesheet" href="/static/styles.css?v=10" />
 </head>
 <body>
   <div class="app-viewport">
@@ -215,12 +215,12 @@
               <input
                 id="dest-stop-input"
                 type="text"
-                placeholder="To which reachable stop?"
+                placeholder="To which bus stop?"
                 autocomplete="off"
                 role="combobox"
                 aria-expanded="false"
                 aria-controls="dest-stop-menu"
-                aria-label="Choose reachable destination bus stop"
+                aria-label="Choose destination bus stop"
               />
               <button id="btn-clear-dest" class="planner-inline-btn is-hidden" type="button" title="Clear destination">
                 <svg class="ico ico-xs" viewBox="0 0 24 24" aria-hidden="true">
@@ -284,9 +284,6 @@
             </button>
           </div>
         </div>
-
-        <!-- Quick stop chips (calm, 1-tap reachable stops) -->
-        <div id="quick-chips" class="quick-chips" aria-label="Quick reachable stops"></div>
       </div>
 
       <!-- Scrollable Body inside Commuter Sheet -->
@@ -325,7 +322,6 @@
             <div class="trip-hero-meta">
               <span id="hero-eyebrow" class="hero-eyebrow">Leave by</span>
               <span id="hero-route-pill" class="route-badge">T815</span>
-              <span id="leave-time-badge" class="status-tag is-hidden">Live GPS</span>
             </div>
 
             <!-- Overflow menu for scheduled trip extras (.ics, Test Alert, Delete) -->
@@ -371,7 +367,6 @@
 
           <div class="hero-time-row">
             <span id="leave-time-value" class="hero-time">—</span>
-            <span id="hero-time-sub" class="hero-time-sub"></span>
           </div>
 
           <!-- Route & Boarding Summary -->
@@ -408,9 +403,6 @@
             <button id="btn-anomaly-alt" class="anomaly-action-btn" type="button">Alternatives</button>
           </div>
 
-          <!-- Smart Nudge -->
-          <div id="plan-nudge" class="nudge-callout is-hidden"></div>
-
           <!-- Crisp Vertical Step Timeline -->
           <div id="plan-itinerary" class="plan-itinerary"></div>
 
@@ -420,14 +412,7 @@
               <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0" />
               </svg>
-              <span>On the bus</span>
-            </button>
-            <button id="btn-plan-return" class="action-btn is-hidden" type="button">
-              <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M9 14 4 9l5-5" />
-                <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11" />
-              </svg>
-              <span>Plan return</span>
+              <span>Notify me</span>
             </button>
             <button id="btn-missed-bus" class="action-btn" type="button">
               <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
@@ -465,7 +450,6 @@
                 <span id="freq-now-period" class="freq-now-period">Peak 1</span>
                 <span id="freq-anomaly-pill" class="freq-anomaly-pill is-hidden">Timetable alert</span>
               </div>
-              <div id="freq-hours-line" class="freq-hours-line">T815 · 06:00–23:30 daily</div>
             </div>
             <span class="freq-chevron-wrap">
               <span class="freq-more-label">Schedule</span>
@@ -686,6 +670,6 @@
     integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
     crossorigin=""
   ></script>
-  <script src="/static/app.js?v=9"></script>
+  <script src="/static/app.js?v=10"></script>
 </body>
 </html>

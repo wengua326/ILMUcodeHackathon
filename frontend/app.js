@@ -163,7 +163,6 @@
         state.routeId = targetRoute;
         updateRoutePickerLabel();
         renderTripTabs();
-        renderQuickChips();
         renderFrequencyCard();
         await selectRoute(targetRoute, null);
         showToast(`Switched to Route ${routeShortNameFor(targetRoute)}`);
@@ -296,19 +295,11 @@
       showToast("Reset to current time (Now)");
     });
 
-    // Return trip drawer & quick Plan-Return CTA
+    // Return trip drawer toggle & round-trip trigger
     $("btn-toggle-return").addEventListener("click", () => {
       toggleReturnDrawer(!state.returnDrawerOpen);
     });
-    $("btn-plan-return").addEventListener("click", () => {
-      toggleReturnDrawer(true);
-      $("return-drawer").scrollIntoView({ behavior: "smooth", block: "nearest" });
-      $("return-time-input").focus();
-    });
     $("btn-plan-roundtrip").addEventListener("click", submitStructuredRoundTrip);
-
-    // Quick stop chips rendered per active route (T815 vs T789)
-    renderQuickChips();
 
     // Missed-bus rescue modal
     $("btn-missed-bus").addEventListener("click", () => setAltModal(!state.altModalOpen));
@@ -855,8 +846,6 @@
       ? `${clock.isWeekend ? "Weekend" : "Weekday"} · ${activeNow.name}`
       : "Closed";
 
-    const hoursStr = clock.isWeekend ? spec.hoursWeekend : spec.hoursWeekday;
-    $("freq-hours-line").textContent = `${spec.code} · ${hoursStr} · ${spec.meta}`;
     $("freq-corridor").textContent = `${spec.corridor} · ${spec.meta}`;
     $("freq-source-link").href = spec.sourceUrl;
 
@@ -966,7 +955,6 @@
   async function selectRoute(routeId, preferredStopId) {
     state.routeId = ALLOWED_ROUTE_IDS.has(routeId) ? routeId : "30000016";
     updateRoutePickerLabel();
-    renderQuickChips();
     renderFrequencyCard();
 
     try {
@@ -1150,13 +1138,10 @@
     const plan = state.lastPlanResponse;
     const moreWrap = $("trip-more-wrap");
     const gapBox = $("trip-gap-warning");
-    const nudgeEl = $("plan-nudge");
     const destRow = $("hero-dest-row");
-    const nowSec = Math.floor(Date.now() / 1000);
-    const liveCount = (state.lastEtaResponse?.upcoming_buses || []).length;
 
     if (activeLeg) {
-      // Scheduled AI Leg View — zero conflicting numbers!
+      // Scheduled Leg View — clean leave time without clutter
       const rawLabel = (activeLeg.leg_label || "").trim();
       const prettyLabel =
         rawLabel && rawLabel.toLowerCase() !== "trip"
@@ -1164,24 +1149,11 @@
           : "";
       const routeShort =
         activeLeg.route_short_name || routeShortNameFor(activeLeg.route_id || state.routeId);
-      const isLiveMatch = activeLeg.match_type === "Live GPS";
-      const isNearTerm =
-        activeLeg.bus_departure_ts &&
-        Math.abs(activeLeg.bus_departure_ts - nowSec) <= 45 * 60;
-      const noLiveNow = !state.demoMode && !isLiveMatch && Boolean(isNearTerm) && liveCount === 0;
 
-      $("hero-eyebrow").textContent = noLiveNow
-        ? "Timetable estimate"
-        : prettyLabel
-          ? `Leave by · ${prettyLabel}`
-          : "Leave by";
+      $("hero-eyebrow").textContent = prettyLabel ? `Leave by · ${prettyLabel}` : "Leave by";
       $("hero-route-pill").textContent = routeShort;
-      applyStatusTag($("leave-time-badge"), activeLeg.match_type || "Scheduled", noLiveNow);
 
       setHeroLeaveValue(activeLeg.recommended_leave_myt || "—");
-      $("hero-time-sub").textContent = activeLeg.bus_departure_myt
-        ? `Bus ${activeLeg.bus_departure_myt}`
-        : "";
 
       $("boarding-stop-value").textContent = activeLeg.boarding_stop_name || "Detecting…";
       $("btn-reset-stop").classList.add("is-hidden");
@@ -1202,24 +1174,12 @@
       moreWrap.classList.remove("is-hidden");
       $("trip-action-ics").href = `/api/schedule/${activeLeg.id}/ics`;
 
-      // Gap warning from AI scheduler
+      // Gap warning
       if (activeLeg.gap_warning && activeLeg.next_bus_myt) {
         $("trip-gap-text").textContent = `Miss ${activeLeg.bus_departure_myt} → next bus ${activeLeg.next_bus_myt} (+${activeLeg.gap_to_next_min} min wait)`;
         gapBox.classList.remove("is-hidden");
       } else {
         gapBox.classList.add("is-hidden");
-      }
-
-      const farWalkDist = plan?.walk_from_alight?.distance_m || 0;
-      if (noLiveNow) {
-        nudgeEl.textContent = `No live ${routeShort} GPS bus detected right now — timetable estimate only. Check Missed bus? or wait for a live bus pin.`;
-        nudgeEl.classList.remove("is-hidden");
-      } else if (farWalkDist > 1200) {
-        const kmStr = (Math.round(farWalkDist / 100) / 10).toFixed(1);
-        nudgeEl.textContent = `Nearest bus stop is ~${kmStr} km from ${activeLeg.dest_name || "destination"} — consider MRT/LRT or Grab for the last stretch.`;
-        nudgeEl.classList.remove("is-hidden");
-      } else {
-        nudgeEl.classList.add("is-hidden");
       }
 
       // Render matching walk/ride timeline (anchored to the scheduled leg's bus time)
@@ -1228,27 +1188,12 @@
       // Live / Manual Planner View
       const match = plan.match || {};
       const routeShort = routeShortNameFor(plan.route_id || state.routeId);
-      const isLiveMatch = match.match_type === "Live GPS";
-      const isNearTerm =
-        !match.bus_arrival_ts || Math.abs(match.bus_arrival_ts - nowSec) <= 45 * 60;
-      const noLiveNow = !state.demoMode && !isLiveMatch && isNearTerm && liveCount === 0;
 
-      $("hero-eyebrow").textContent = noLiveNow ? "Timetable estimate" : "Leave by";
+      $("hero-eyebrow").textContent = "Leave by";
       $("hero-route-pill").textContent = routeShort;
-      applyStatusTag($("leave-time-badge"), match.match_type || "", noLiveNow);
 
       const leaveText = match.optimal_leave_myt || match.bus_arrival_myt || "—";
       setHeroLeaveValue(leaveText);
-
-      if (match.bus_arrival_myt && match.bus_arrival_myt !== leaveText) {
-        const waitText =
-          match.stop_wait_min != null && match.stop_wait_min >= 0
-            ? ` · ~${match.stop_wait_min} min wait`
-            : "";
-        $("hero-time-sub").textContent = `Bus ${match.bus_arrival_myt}${waitText}`;
-      } else {
-        $("hero-time-sub").textContent = "";
-      }
 
       $("boarding-stop-value").textContent = plan.boarding_stop
         ? plan.boarding_stop.stop_name
@@ -1265,41 +1210,19 @@
       moreWrap.classList.add("is-hidden");
       gapBox.classList.add("is-hidden");
 
-      const farWalkDist = plan?.walk_from_alight?.distance_m || 0;
-      if (noLiveNow) {
-        nudgeEl.textContent = `No live ${routeShort} GPS bus detected right now — timetable estimate only. Check Missed bus? or wait for a live bus pin.`;
-        nudgeEl.classList.remove("is-hidden");
-      } else if (farWalkDist > 1200) {
-        const kmStr = (Math.round(farWalkDist / 100) / 10).toFixed(1);
-        nudgeEl.textContent = `Nearest bus stop is ~${kmStr} km from ${state.destination?.name || "destination"} — consider MRT/LRT or Grab for the last stretch.`;
-        nudgeEl.classList.remove("is-hidden");
-      } else if (match.nudge) {
-        nudgeEl.textContent = match.nudge;
-        nudgeEl.classList.remove("is-hidden");
-      } else {
-        nudgeEl.classList.add("is-hidden");
-      }
-
       renderItinerarySteps(plan, null);
     } else {
       $("hero-eyebrow").textContent = "Leave by";
       setHeroLeaveValue("—");
-      $("hero-time-sub").textContent = "";
       $("plan-itinerary").innerHTML = "";
       moreWrap.classList.add("is-hidden");
       gapBox.classList.add("is-hidden");
-      nudgeEl.classList.add("is-hidden");
     }
 
-    // Update planner From bar & Plan-Return CTA
+    // Update planner From bar
     renderPlannerSummary();
-    const returnCta = $("btn-plan-return");
-    if (returnCta) {
-      const isViewingReturn = (activeLeg?.leg_label || "").toLowerCase() === "return";
-      returnCta.classList.toggle("is-hidden", !state.destination || isViewingReturn);
-    }
 
-    // Update map boarding marker, walk polylines, bell watch button, and last-bus banners
+    // Update map boarding marker, walk polylines, notify button, and last-bus banners
     if (plan) {
       if (plan.boarding_stop) highlightTargetStopFromPlan(plan);
       drawWalkGeometryFromPlan(plan);
@@ -1375,7 +1298,7 @@
   }
 
   // ------------------------------------------------------------------------
-  // Structured Reachable-Stops Picker & Quick Stop Chips
+  // Structured Reachable-Stops Picker
   // ------------------------------------------------------------------------
   const STOP_ALIAS_HINTS = [
     { match: "PERPUSTAKAAN UM", alias: "UM Central · Library" },
@@ -1392,21 +1315,6 @@
     { match: "ASASI SAINS", alias: "PASUM" },
     { match: "KEJURUTERAAN", alias: "Engineering (FK)" },
   ];
-
-  const ROUTE_QUICK_CHIPS = {
-    "30000016": [
-      { label: "Perpustakaan UM", match: "PERPUSTAKAAN UM" },
-      { label: "MRT Phileo", match: "PHILEO DAMANSARA" },
-      { label: "FSKTM", match: "SAINS KOMPUTER" },
-      { label: "DTC", match: "DEWAN TUNKU CANSELOR" },
-    ],
-    T7890: [
-      { label: "LRT Universiti", match: "LRT UNIVERSITI" },
-      { label: "Perpustakaan UM", match: "PERPUSTAKAAN UM" },
-      { label: "Pantai Hillpark", match: "PANTAI HILLPARK" },
-      { label: "DTC", match: "DEWAN TUNKU CANSELOR" },
-    ],
-  };
 
   function getCurrentMytHHMM(offsetMinutes = 0) {
     const nowMs = Date.now() + offsetMinutes * 60000;
@@ -1429,21 +1337,6 @@
       if (upper.includes(row.match)) return row.alias;
     }
     return "";
-  }
-
-  function renderQuickChips() {
-    const box = $("quick-chips");
-    if (!box) return;
-    const chips = ROUTE_QUICK_CHIPS[state.routeId] || ROUTE_QUICK_CHIPS["30000016"];
-    box.innerHTML = "";
-    chips.forEach((c) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "quick-chip";
-      btn.textContent = c.label;
-      btn.addEventListener("click", () => applyQuickDestination(c.match, c.label));
-      box.appendChild(btn);
-    });
   }
 
   function nearestStopInfo(lat, lon, stops = state.stops) {
@@ -1763,7 +1656,6 @@
   function clearDestination(refocus) {
     state.destination = null;
     $("btn-clear-dest").classList.add("is-hidden");
-    $("btn-plan-return")?.classList.add("is-hidden");
     if (destMarker) {
       map.removeLayer(destMarker);
       destMarker = null;
@@ -2352,7 +2244,7 @@
       btn.classList.remove("is-primary");
       btn.classList.add("is-watching");
     } else {
-      if (span) span.textContent = "On the bus";
+      if (span) span.textContent = "Notify me";
       btn.classList.add("is-primary");
       btn.classList.remove("is-watching");
     }
