@@ -122,10 +122,28 @@
       zoomControl: true,
     });
 
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: "&copy; OpenStreetMap",
-      maxZoom: 19,
-    }).addTo(map);
+    let tileErrorCount = 0;
+    let usingFallbackTiles = false;
+    const baseLayer = L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+      {
+        attribution: "Tiles &copy; Esri",
+        maxZoom: 18,
+      }
+    );
+    baseLayer.on("tileerror", () => {
+      tileErrorCount += 1;
+      if (!usingFallbackTiles && tileErrorCount >= 4) {
+        usingFallbackTiles = true;
+        map.removeLayer(baseLayer);
+        document.getElementById("map")?.classList.add("is-osm-fallback");
+        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+          attribution: "&copy; OpenStreetMap",
+          maxZoom: 19,
+        }).addTo(map);
+      }
+    });
+    baseLayer.addTo(map);
 
     routePolylineLayer = L.layerGroup().addTo(map);
     stopDotsLayer = L.layerGroup().addTo(map);
@@ -1679,7 +1697,7 @@
         className: "",
         html: `<div class="dest-pin-marker" aria-hidden="true">
           <svg viewBox="0 0 24 30" width="28" height="36">
-            <path d="M12 1C6.48 1 2 5.48 2 11c0 7.15 10 18 10 18s10-10.85 10-18c0-5.52-4.48-10-10-10z" fill="#0b8a5e" stroke="#ffffff" stroke-width="2"/>
+            <path d="M12 1C6.48 1 2 5.48 2 11c0 7.15 10 18 10 18s10-10.85 10-18c0-5.52-4.48-10-10-10z" fill="#248a3d" stroke="#ffffff" stroke-width="2"/>
             <circle cx="12" cy="11" r="3.6" fill="#ffffff"/>
           </svg>
         </div>`,
@@ -1813,20 +1831,36 @@
     const bounds = [];
     shapes.forEach((sh, idx) => {
       if (!sh.coordinates || !sh.coordinates.length) return;
-      const poly = L.polyline(sh.coordinates, {
-        color: idx === 0 ? "#0057b8" : "#64748b",
-        weight: idx === 0 ? 4.5 : 2.5,
-        opacity: idx === 0 ? 0.85 : 0.45,
-        dashArray: idx === 0 ? null : "6 6",
-      });
-      poly.addTo(routePolylineLayer);
+      if (idx === 0) {
+        L.polyline(sh.coordinates, {
+          color: "#ffffff",
+          weight: 8,
+          opacity: 0.94,
+          lineCap: "round",
+          lineJoin: "round",
+        }).addTo(routePolylineLayer);
+        L.polyline(sh.coordinates, {
+          color: "#0071e3",
+          weight: 4.5,
+          opacity: 0.96,
+          lineCap: "round",
+          lineJoin: "round",
+        }).addTo(routePolylineLayer);
+      } else {
+        L.polyline(sh.coordinates, {
+          color: "#86868b",
+          weight: 2.5,
+          opacity: 0.38,
+          dashArray: "5 7",
+        }).addTo(routePolylineLayer);
+      }
       sh.coordinates.forEach((c) => bounds.push(c));
     });
 
     state.stops.forEach((s) => {
       const dot = L.circleMarker([s.lat, s.lon], {
         radius: 4.5,
-        color: "#0057b8",
+        color: "#0071e3",
         fillColor: "#ffffff",
         fillOpacity: 1,
         weight: 2,
@@ -1907,20 +1941,22 @@
     const walk = plan.walk_to_board;
     if (walk && walk.walk_geometry && walk.walk_geometry.length >= 2) {
       L.polyline(walk.walk_geometry, {
-        color: "#ea580c",
-        weight: 3.5,
-        dashArray: "5 7",
-        opacity: 0.9,
+        color: "#515154",
+        weight: 4,
+        dashArray: "1 8",
+        lineCap: "round",
+        opacity: 0.85,
       }).addTo(walkLineLayer);
     }
 
     const walkAlight = plan.walk_from_alight;
     if (walkAlight && walkAlight.walk_geometry && walkAlight.walk_geometry.length >= 2) {
       L.polyline(walkAlight.walk_geometry, {
-        color: "#0b8a5e",
-        weight: 3.5,
-        dashArray: "5 7",
-        opacity: 0.9,
+        color: "#248a3d",
+        weight: 4,
+        dashArray: "1 8",
+        lineCap: "round",
+        opacity: 0.85,
       }).addTo(walkFromAlightLayer);
     }
   }

@@ -19,19 +19,25 @@
   />
   <style>
     :root {
-      --ink-primary: #111827;
-      --ink-secondary: #4b5563;
-      --ink-muted: #6b7280;
-      --border: rgba(15, 23, 42, 0.1);
-      --blue: #0057b8;
-      --emerald: #0b8a5e;
-      --emerald-bg: #ecfdf5;
+      --ink-primary: #1d1d1f;
+      --ink-secondary: #515154;
+      --ink-muted: #86868b;
+      --hairline: rgba(0, 0, 0, 0.065);
+      --blue: #0071e3;
+      --blue-hover: #0077ed;
+      --emerald: #248a3d;
+      --emerald-bg: rgba(36, 138, 61, 0.1);
+      --emerald-ink: #1b6e2e;
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Plus Jakarta Sans", "DM Sans", system-ui, sans-serif;
+      --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Plus Jakarta Sans", system-ui, sans-serif;
+      --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      font-family: "DM Sans", system-ui, sans-serif;
-      background: #f5f6f8;
+      font-family: var(--font-sans);
+      background: #f5f5f7;
       color: var(--ink-primary);
+      -webkit-font-smoothing: antialiased;
       min-height: 100dvh;
       display: flex;
       align-items: center;
@@ -41,14 +47,14 @@
     .card {
       width: 100%;
       max-width: 520px;
-      background: #fff;
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 20px;
-      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+      background: #ffffff;
+      border: 0.5px solid var(--hairline);
+      border-radius: 24px;
+      padding: 22px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04), 0 18px 44px rgba(0, 0, 0, 0.08);
       display: flex;
       flex-direction: column;
-      gap: 14px;
+      gap: 15px;
     }
     .brand {
       display: flex;
@@ -62,22 +68,24 @@
       gap: 9px;
     }
     .brand-mark {
-      width: 30px;
-      height: 30px;
-      background: var(--blue);
-      color: #fff;
+      width: 29px;
+      height: 29px;
+      background: linear-gradient(180deg, #2c2c2e 0%, #1d1d1f 100%);
+      color: #ffffff;
       border-radius: 8px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      font-family: "Plus Jakarta Sans", sans-serif;
+      font-family: var(--font-display);
       font-weight: 700;
-      font-size: 0.8rem;
+      font-size: 0.76rem;
+      letter-spacing: -0.02em;
     }
     .brand-name {
-      font-family: "Plus Jakarta Sans", sans-serif;
+      font-family: var(--font-display);
       font-weight: 700;
-      font-size: 1rem;
+      font-size: 0.98rem;
+      letter-spacing: -0.02em;
     }
     .status-pill {
       display: inline-flex;
@@ -85,83 +93,99 @@
       gap: 6px;
       padding: 4px 10px;
       border-radius: 999px;
-      font-size: 0.76rem;
-      font-weight: 700;
+      font-size: 0.75rem;
+      font-weight: 600;
     }
     .status-pill.is-live {
       background: var(--emerald-bg);
-      color: var(--emerald);
+      color: var(--emerald-ink);
     }
     .status-pill.is-ended {
-      background: #f1f5f9;
+      background: rgba(0, 0, 0, 0.05);
       color: var(--ink-muted);
     }
     .status-dot {
-      width: 8px;
-      height: 8px;
+      width: 7px;
+      height: 7px;
       border-radius: 50%;
       background: currentColor;
     }
     .safe-map {
       width: 100%;
       height: 300px;
-      border-radius: 14px;
-      border: 1px solid var(--border);
+      border-radius: 16px;
+      border: 0.5px solid var(--hairline);
       overflow: hidden;
-      background: #e5e7eb;
+      background: #eceef1;
+    }
+    .safe-map:not(.is-osm-fallback) .leaflet-tile-pane {
+      filter: saturate(0.82) contrast(0.97) brightness(1.02);
+    }
+    .safe-map.is-osm-fallback .leaflet-tile-pane {
+      filter: saturate(0.55) contrast(0.95) brightness(1.04);
     }
     .person-pin {
       width: 30px;
       height: 30px;
       border-radius: 50%;
-      background: #ea580c;
+      background: var(--blue);
       border: 2.5px solid #ffffff;
       color: #ffffff;
       display: flex;
       align-items: center;
       justify-content: center;
-      box-shadow: 0 0 0 5px rgba(234, 88, 12, 0.22), 0 3px 10px rgba(15, 23, 42, 0.28);
+      box-shadow: 0 0 0 6px rgba(0, 113, 227, 0.18), 0 3px 10px rgba(0, 0, 0, 0.22);
     }
     .meta-rows {
       display: flex;
       flex-direction: column;
-      border-top: 1px solid var(--border);
+      background: #f5f5f7;
+      border-radius: 16px;
+      padding: 4px 14px;
     }
     .row {
       display: flex;
       justify-content: space-between;
       gap: 12px;
-      padding: 9px 0;
-      border-bottom: 1px solid var(--border);
-      font-size: 0.88rem;
+      padding: 10px 0;
+      border-bottom: 0.5px solid var(--hairline);
+      font-size: 0.86rem;
+    }
+    .row:last-child {
+      border-bottom: none;
     }
     .row-key { color: var(--ink-muted); }
-    .row-val { font-weight: 600; text-align: right; }
+    .row-val { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
     .gmaps-btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      height: 40px;
-      border-radius: 10px;
+      height: 42px;
+      border-radius: 12px;
       background: var(--blue);
       color: #ffffff;
       font-size: 0.88rem;
       font-weight: 600;
       text-decoration: none;
+      box-shadow: 0 1px 3px rgba(0, 113, 227, 0.24);
+      transition: background 140ms ease;
+    }
+    .gmaps-btn:hover {
+      background: var(--blue-hover);
     }
     .refresh-note {
-      font-size: 0.74rem;
+      font-size: 0.72rem;
       color: var(--ink-muted);
       text-align: center;
-      font-family: "JetBrains Mono", monospace;
+      font-family: var(--font-mono);
     }
     .error-box {
       text-align: center;
-      padding: 32px 12px;
+      padding: 28px 12px;
       color: var(--ink-secondary);
-      font-size: 0.9rem;
+      font-size: 0.88rem;
     }
-    .error-box strong { color: var(--ink-primary); font-size: 1.05rem; }
+    .error-box strong { color: var(--ink-primary); font-size: 1.02rem; }
   </style>
 </head>
 <body>
@@ -210,11 +234,35 @@
       function ensureMap(lat, lon) {
         if (!map) {
           map = L.map("safe-map", { center: [lat, lon], zoom: 16 });
-          L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-            attribution: "&copy; OpenStreetMap",
-            maxZoom: 19,
+          let tileErrors = 0;
+          let usingFallback = false;
+          const base = L.tileLayer(
+            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+            {
+              attribution: "Tiles &copy; Esri",
+              maxZoom: 18,
+            }
+          );
+          base.on("tileerror", () => {
+            tileErrors += 1;
+            if (!usingFallback && tileErrors >= 4) {
+              usingFallback = true;
+              map.removeLayer(base);
+              document.getElementById("safe-map")?.classList.add("is-osm-fallback");
+              L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+                attribution: "&copy; OpenStreetMap",
+                maxZoom: 19,
+              }).addTo(map);
+            }
+          });
+          base.addTo(map);
+          trail = L.polyline([], {
+            color: "#0071e3",
+            weight: 4,
+            opacity: 0.78,
+            lineCap: "round",
+            lineJoin: "round",
           }).addTo(map);
-          trail = L.polyline([], { color: "#ea580c", weight: 3.5, opacity: 0.75 }).addTo(map);
           marker = L.marker([lat, lon], {
             icon: L.divIcon({
               className: "",
