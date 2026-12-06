@@ -25,7 +25,7 @@
     crossorigin=""
   />
 
-  <link rel="stylesheet" href="/static/styles.css?v=7" />
+  <link rel="stylesheet" href="/static/styles.css?v=8" />
 </head>
 <body>
   <div class="app-viewport">
@@ -95,7 +95,18 @@
             <div class="popover-section-label">Data source</div>
             <div class="segmented-control" role="group" aria-label="Data mode">
               <button id="btn-mode-live" class="seg-btn is-active" type="button">Live GPS</button>
-              <button id="btn-mode-replay" class="seg-btn" type="button">Peak Replay</button>
+              <button id="btn-mode-replay" class="seg-btn" type="button">Simulate</button>
+            </div>
+
+            <div id="sim-speed-section" class="is-hidden">
+              <div class="popover-divider"></div>
+              <div class="popover-section-label">Bus speed</div>
+              <div class="segmented-control sim-speed-control" role="group" aria-label="Simulation speed">
+                <button class="seg-btn sim-speed-btn is-active" data-speed="1" type="button">1×</button>
+                <button class="seg-btn sim-speed-btn" data-speed="2" type="button">2×</button>
+                <button class="seg-btn sim-speed-btn" data-speed="4" type="button">4×</button>
+                <button class="seg-btn sim-speed-btn" data-speed="8" type="button">8×</button>
+              </div>
             </div>
 
             <div class="popover-divider"></div>
@@ -120,23 +131,6 @@
 
       <!-- Live Leaflet Map Canvas -->
       <div id="map" class="map-canvas" role="application" aria-label="Interactive Rapid KL bus route map"></div>
-
-      <!-- Floating Replay Scrubber (only visible in Replay Mode) -->
-      <div id="replay-bar" class="floating-replay is-hidden" role="region" aria-label="Recorded replay controls">
-        <span class="replay-pill-badge">Replay</span>
-        <button id="btn-replay-play" class="replay-icon-btn" type="button" aria-label="Pause or play replay">
-          Pause
-        </button>
-        <input
-          id="replay-scrubber"
-          type="range"
-          min="0"
-          max="47"
-          value="0"
-          aria-label="Replay timeline"
-        />
-        <span id="replay-tick-label" class="mono-num">T+0m 00s</span>
-      </div>
 
       <!-- Floating Bottom-Left Status & Legend -->
       <div class="map-bottom-left">
@@ -657,6 +651,6 @@
     integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
     crossorigin=""
   ></script>
-  <script src="/static/app.js?v=7"></script>
+  <script src="/static/app.js?v=8"></script>
 </body>
 </html>

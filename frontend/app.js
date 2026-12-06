@@ -14,7 +14,7 @@
     locationSource: "default", // "gps" | "default"
     demoMode: false,
     replayTick: 0,
-    replayPlaying: true,
+    simSpeed: 1,
     simulateRain: false,
     isRefreshing: false,
     // Trip planner state
@@ -359,15 +359,20 @@
     $("btn-recenter").addEventListener("click", recenterMap);
     $("btn-jump-live").addEventListener("click", jumpToActiveLiveRoute);
 
-    // Replay controls
-    $("btn-replay-play").addEventListener("click", () => {
-      state.replayPlaying = !state.replayPlaying;
-      $("btn-replay-play").textContent = state.replayPlaying ? "Pause" : "Play";
-    });
-    $("replay-scrubber").addEventListener("input", (e) => {
-      state.replayTick = Number(e.target.value);
-      updateReplayTickLabel();
-      refreshEta();
+    // Simulation speed controls inside Demo popover
+    document.querySelectorAll(".sim-speed-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const speed = Number(btn.dataset.speed) || 1;
+        state.simSpeed = speed;
+        document.querySelectorAll(".sim-speed-btn").forEach((b) =>
+          b.classList.toggle("is-active", b === btn)
+        );
+        updateDemoButtonState();
+        if (state.demoMode) {
+          startSimTimer();
+        }
+        showToast(`Simulation speed: ${speed}×`);
+      });
     });
   }
 
@@ -390,7 +395,7 @@
 
   function updateDemoButtonState() {
     const activeLabels = [];
-    if (state.demoMode) activeLabels.push("Replay");
+    if (state.demoMode) activeLabels.push(state.simSpeed > 1 ? `Sim ${state.simSpeed}×` : "Sim");
     if (state.simulateRain) activeLabels.push("Rain");
     const hasAny = activeLabels.length > 0;
     $("btn-demo-menu").classList.toggle("has-active", hasAny);
@@ -1080,7 +1085,7 @@
       el.textContent = "Live GPS";
       el.className = "status-tag tag-live";
     } else if (matchType.includes("Replay")) {
-      el.textContent = "Replay";
+      el.textContent = "Simulated";
       el.className = "status-tag tag-replay";
     } else if (noLiveNearTerm) {
       el.textContent = "No live bus · Timetable";
@@ -1599,7 +1604,7 @@
     $("map-live-dot").classList.toggle("is-replay", isReplay);
     const locText = state.locationSource === "gps" ? "Your GPS location" : "Using your location";
     $("user-coord-hint").textContent =
-      `${isReplay ? "Replay" : "Live"} · ${data.generated_at_myt} · ${locText}`;
+      `${isReplay ? "Simulated" : "Live"} · ${data.generated_at_myt} · ${locText}`;
 
     const anyLiveRoute = state.routes.find(
       (r) => r.live_bus_count > 0 && r.route_id !== state.routeId
@@ -1645,7 +1650,7 @@
           </p>
           <div class="empty-state-actions">
             <button id="btn-inline-replay" class="action-btn is-primary" type="button">
-              Watch Peak Replay
+              Run Simulated Bus
             </button>
             ${
               anyLiveRoute
@@ -1669,7 +1674,7 @@
       const tags = [];
       tags.push(
         b.is_replay
-          ? '<span class="tag tag-replay">Replay</span>'
+          ? '<span class="tag tag-replay">Simulated</span>'
           : '<span class="tag tag-live">Live</span>'
       );
       if (b.possible_traffic_delay) tags.push('<span class="tag tag-slow">Slow</span>');
@@ -1856,7 +1861,7 @@
   function busPopupHtml(data, v, up) {
     const routeName = data.route ? data.route.route_short_name : "";
     const badge = v.is_replay
-      ? '<span class="tag tag-replay">Replay</span>'
+      ? '<span class="tag tag-replay">Simulated</span>'
       : up
         ? '<span class="tag tag-live">Live</span>'
         : '<span class="tag tag-muted">Passed</span>';
@@ -2901,13 +2906,32 @@
   }
 
   // ------------------------------------------------------------------------
-  // Interactive Controls (Replay, Location, Polling)
+  // Interactive Controls (Simulate, Location, Polling)
   // ------------------------------------------------------------------------
+  function startSimTimer() {
+    if (state.replayTimer) {
+      clearInterval(state.replayTimer);
+      state.replayTimer = null;
+    }
+    const speedCfg = {
+      1: { intervalMs: 2500, step: 1 },
+      2: { intervalMs: 1250, step: 1 },
+      4: { intervalMs: 650, step: 1 },
+      8: { intervalMs: 650, step: 2 },
+    }[state.simSpeed] || { intervalMs: 2500, step: 1 };
+
+    state.replayTimer = setInterval(() => {
+      if (!state.demoMode) return;
+      state.replayTick = (state.replayTick + speedCfg.step) % 48;
+      refreshEta();
+    }, speedCfg.intervalMs);
+  }
+
   function setMode(isReplay) {
     state.demoMode = isReplay;
     $("btn-mode-live").classList.toggle("is-active", !isReplay);
     $("btn-mode-replay").classList.toggle("is-active", isReplay);
-    $("replay-bar").classList.toggle("is-hidden", !isReplay);
+    $("sim-speed-section").classList.toggle("is-hidden", !isReplay);
     updateDemoButtonState();
 
     if (state.replayTimer) {
@@ -2916,25 +2940,11 @@
     }
 
     if (isReplay) {
-      updateReplayTickLabel();
-      showToast("Peak Replay active — scrub timeline to test live movement");
-      state.replayTimer = setInterval(() => {
-        if (!state.demoMode || !state.replayPlaying) return;
-        state.replayTick = (state.replayTick + 1) % 48;
-        $("replay-scrubber").value = String(state.replayTick);
-        updateReplayTickLabel();
-        refreshEta();
-      }, 2800);
+      startSimTimer();
+      showToast("Simulated bus running — adjust speed in Demo menu");
     }
 
     refreshEta();
-  }
-
-  function updateReplayTickLabel() {
-    const totalSec = state.replayTick * 15;
-    const m = Math.floor(totalSec / 60);
-    const s = totalSec % 60;
-    $("replay-tick-label").textContent = `T+${m}m ${String(s).padStart(2, "0")}s`;
   }
 
   function setUserLocation(lat, lon, source = "default") {

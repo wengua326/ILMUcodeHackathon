@@ -518,6 +518,10 @@ button:not(:disabled):active,
   border-radius: 11px;
 }
 
+.sim-speed-control {
+  grid-template-columns: repeat(4, 1fr);
+}
+
 .seg-btn {
   border: none;
   border-radius: 8px;
