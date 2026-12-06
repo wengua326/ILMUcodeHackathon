@@ -2335,6 +2335,36 @@ button:not(:disabled):active,
   width: min(680px, calc(100vw - 28px));
 }
 
+.bell-popup-modal {
+  width: min(390px, calc(100vw - 28px));
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+}
+
+.bell-popup-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--cobalt-tint);
+  color: var(--cobalt);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bell-popup-icon .ico {
+  width: 24px;
+  height: 24px;
+}
+
+.bell-popup-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
 @keyframes modal-in {
   from {
     opacity: 0;

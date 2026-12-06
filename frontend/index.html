@@ -25,7 +25,7 @@
     crossorigin=""
   />
 
-  <link rel="stylesheet" href="/static/styles.css?v=10" />
+  <link rel="stylesheet" href="/static/styles.css?v=12" />
 </head>
 <body>
   <div class="app-viewport">
@@ -418,7 +418,7 @@
               <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2" />
               </svg>
-              <span>Missed bus?</span>
+              <span>Alternative Way</span>
             </button>
             <button id="btn-safe-ride" class="action-btn" type="button">
               <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
@@ -488,7 +488,6 @@
         <!-- Minimal Attribution Footer -->
         <footer class="sheet-footer">
           <span>Rapid KL GTFS · Open-Meteo · OSRM</span>
-          <span>Zero login</span>
         </footer>
       </div>
     </aside>
@@ -498,13 +497,12 @@
        MODALS (Missed-Bus Rescue, Safe Ride, Impact Report) & Fake Call
        ====================================================================== -->
 
-  <!-- Missed-Bus Rescue Modal -->
+  <!-- Alternative Way Modal -->
   <div id="alt-backdrop" class="modal-backdrop is-hidden"></div>
   <div id="alternatives-modal" class="modal-dialog modal-wide is-hidden" role="dialog" aria-modal="true" aria-labelledby="heading-alt">
     <div class="modal-head">
       <div>
-        <h2 id="heading-alt" class="modal-title">Missed-Bus Rescue</h2>
-        <p id="alt-context" class="modal-subtitle">Compare practical ways to still make it on time.</p>
+        <h2 id="heading-alt" class="modal-title">Alternative Way</h2>
       </div>
       <button id="btn-close-alt" class="modal-close-btn" type="button" aria-label="Close">
         <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
@@ -524,7 +522,6 @@
     <div class="modal-head">
       <div>
         <h2 id="heading-safe" class="modal-title">Safe Ride</h2>
-        <p class="modal-subtitle">Opt-in safety tools. Trusted contact stays only in this browser.</p>
       </div>
       <button id="btn-close-safe" class="modal-close-btn" type="button" aria-label="Close">
         <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
@@ -566,7 +563,7 @@
     </div>
 
     <div class="safe-section">
-      <div class="safe-label">Emergency card (read aloud if needed)</div>
+      <div class="safe-label">Emergency card</div>
       <div id="emergency-readout" class="emergency-readout">
         <div id="er-route" class="er-row"><span class="er-key">Route &amp; Plate</span><span id="er-route-val">—</span></div>
         <div class="er-row"><span class="er-key">Location</span><span id="er-loc-val">—</span></div>
@@ -610,7 +607,6 @@
     <div class="modal-head">
       <div>
         <h2 id="heading-impact" class="modal-title">Commute Impact</h2>
-        <p class="modal-subtitle">Tracked wait savings, fare savings vs GrabCar, and CO₂ avoided.</p>
       </div>
       <button id="btn-close-impact" class="modal-close-btn" type="button" aria-label="Close">
         <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
@@ -628,36 +624,40 @@
       <div class="impact-tile">
         <span class="impact-tile-label">Less waiting</span>
         <strong id="impact-wait" class="impact-tile-value mono-num">0 min</strong>
-        <span id="impact-wait-sub" class="impact-tile-sub">—</span>
       </div>
       <div class="impact-tile">
         <span class="impact-tile-label">Saved vs Grab</span>
         <strong id="impact-money" class="impact-tile-value mono-num">RM 0.00</strong>
-        <span class="impact-tile-sub">vs estimated GrabCar</span>
       </div>
       <div class="impact-tile">
-        <span class="impact-tile-label">CO₂ avoided</span>
+        <span class="impact-tile-label">CO₂ reduced</span>
         <strong id="impact-co2" class="impact-tile-value mono-num">0.00 kg</strong>
-        <span id="impact-co2-sub" class="impact-tile-sub">≈ 0 phone charges</span>
       </div>
     </div>
 
     <div class="impact-actions">
       <button id="btn-log-trip" class="sheet-action is-primary" type="button">Log Current Trip</button>
-      <label class="my50-toggle">
-        <input id="chk-my50" type="checkbox" />
-        <span>My50 Pass (RM 0)</span>
-      </label>
-      <button id="btn-copy-report" class="sheet-action" type="button">Copy Report</button>
     </div>
 
     <div class="impact-recent">
       <div class="safe-label">Recent trips</div>
       <div id="impact-trips"></div>
     </div>
+  </div>
 
-    <div class="impact-formula-note">
-      Wait saved = max(0, headway/2 − actual wait) · Money = max(0, Grab est − bus fare) · CO₂ = km × 0.082 kg/km
+  <!-- Destination Bell Alert Popup Modal -->
+  <div id="bell-backdrop" class="modal-backdrop is-hidden"></div>
+  <div id="bell-modal" class="modal-dialog bell-popup-modal is-hidden" role="alertdialog" aria-modal="true" aria-labelledby="bell-modal-title">
+    <div class="bell-popup-icon" aria-hidden="true">
+      <svg class="ico" viewBox="0 0 24 24">
+        <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+      </svg>
+    </div>
+    <h2 id="bell-modal-title" class="modal-title">Next stop is your destination</h2>
+    <p id="bell-modal-sub" class="modal-subtitle"></p>
+    <div class="bell-popup-actions">
+      <button id="btn-bell-got-off" class="sheet-action is-primary" type="button">I got off</button>
+      <button id="btn-bell-dismiss" class="sheet-action" type="button">Dismiss</button>
     </div>
   </div>
 
@@ -670,6 +670,6 @@
     integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
     crossorigin=""
   ></script>
-  <script src="/static/app.js?v=10"></script>
+  <script src="/static/app.js?v=12"></script>
 </body>
 </html>

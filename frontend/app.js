@@ -54,6 +54,8 @@
     fcRingOsc: null,
     // Impact
     impactRange: "day",
+    lastAutoLoggedKey: null,
+    lastAutoLoggedAt: 0,
     // Data caches & timers
     routes: [],
     stops: [],
@@ -222,6 +224,7 @@
         if (state.safeModalOpen) setSafeModal(false);
         if (state.impactModalOpen) setImpactModal(false);
         if (state.fakeCallActive) endFakeCall();
+        if (!$("bell-modal")?.classList.contains("is-hidden")) dismissBell();
         closeDestStopMenu();
       }
     });
@@ -307,13 +310,19 @@
     $("btn-close-alt").addEventListener("click", () => setAltModal(false));
     $("alt-backdrop").addEventListener("click", () => setAltModal(false));
 
-    // Ring the Bus Bell
+    // Ring the Bus Bell & Destination Popup Modal
     $("btn-ride-watch").addEventListener("click", toggleRideWatch);
     $("btn-test-bell").addEventListener("click", () => triggerBell(true));
     $("btn-got-off").addEventListener("click", () => {
       dismissBell();
       promptLogImpactTrip();
     });
+    $("btn-bell-got-off")?.addEventListener("click", () => {
+      dismissBell();
+      promptLogImpactTrip();
+    });
+    $("btn-bell-dismiss")?.addEventListener("click", dismissBell);
+    $("bell-backdrop")?.addEventListener("click", dismissBell);
     $("btn-stop-watch").addEventListener("click", () => stopRideWatch(true));
 
     // Safe Ride modal
@@ -343,8 +352,7 @@
         loadImpact();
       });
     });
-    $("btn-log-trip").addEventListener("click", logCurrentTrip);
-    $("btn-copy-report").addEventListener("click", copyImpactReport);
+    $("btn-log-trip").addEventListener("click", () => logCurrentTrip({ auto: false }));
 
     // Saved trusted contact (localStorage only)
     const savedName = localStorage.getItem("jombas_contact_name");
@@ -2138,9 +2146,6 @@
   function buildAltCard(opts) {
     const card = document.createElement("div");
     card.className = `alt-card ${opts.available ? "" : "is-unavailable"}`;
-    const tagBadges = [];
-    if (opts.fastest) tagBadges.push('<span class="alt-tag is-fastest">Fastest</span>');
-    if (opts.cheapest) tagBadges.push('<span class="alt-tag is-cheapest">Cheapest</span>');
 
     const rowsHtml = (opts.rows || [])
       .map((r) => `<span>${escapeHtml(r)}</span>`)
@@ -2149,9 +2154,7 @@
     card.innerHTML = `
       <div class="alt-card-head">
         <span class="alt-title">${escapeHtml(opts.title)}</span>
-        <span class="tag ${opts.badgeCls}">${escapeHtml(opts.badge)}</span>
       </div>
-      ${tagBadges.length ? `<div class="alt-tag-row">${tagBadges.join("")}</div>` : ""}
       ${
         opts.available
           ? `<div class="alt-rows">${rowsHtml}</div>
@@ -2168,17 +2171,51 @@
   }
 
   // ------------------------------------------------------------------------
-  // Ring the Bus Bell (Ride Watch)
+  // Ring the Bus Bell (Notify Me Popup when Next Stop is Destination)
   // ------------------------------------------------------------------------
+  function isNextStopDestination(lat, lon, target) {
+    if (!target || lat == null || lon == null || !state.stops.length) return false;
+    const targetStop =
+      (target.stop_id && state.stops.find((s) => s.stop_id === target.stop_id)) ||
+      nearestStopInfo(target.lat, target.lon, state.stops).stop;
+    if (!targetStop) return false;
+
+    const shapeStops = state.stops
+      .filter((s) => s.shape_id === targetStop.shape_id)
+      .sort((a, b) => a.stop_sequence - b.stop_sequence);
+    if (!shapeStops.length) return false;
+
+    const targetIdx = shapeStops.findIndex(
+      (s) => s.stop_id === targetStop.stop_id && s.stop_sequence === targetStop.stop_sequence
+    );
+    if (targetIdx < 0) return false;
+
+    const nearest = nearestStopInfo(lat, lon, shapeStops).stop;
+    if (!nearest) return false;
+    const currIdx = shapeStops.findIndex(
+      (s) => s.stop_id === nearest.stop_id && s.stop_sequence === nearest.stop_sequence
+    );
+    if (currIdx < 0) return false;
+
+    const prevIdx = (targetIdx - 1 + shapeStops.length) % shapeStops.length;
+    return currIdx === targetIdx || currIdx === prevIdx;
+  }
+
   function toggleRideWatch() {
     if (state.rideWatchActive) {
       stopRideWatch(true);
       return;
     }
+    const board = state.lastPlanResponse?.boarding_stop;
     const alight = state.lastPlanResponse?.alighting_stop;
     if (!alight) return;
     state.rideWatchActive = true;
-    state.rideTarget = { lat: alight.lat, lon: alight.lon, name: alight.stop_name };
+    state.rideTarget = {
+      stop_id: alight.stop_id,
+      lat: alight.lat,
+      lon: alight.lon,
+      name: alight.stop_name,
+    };
 
     if ("Notification" in window && Notification.permission === "default") {
       Notification.requestPermission().catch(() => {});
@@ -2203,7 +2240,9 @@
             state.rideTarget.lon
           );
           updateRideWatchBar(d);
-          if (d <= 400) triggerBell(false, d);
+          if (d <= 400 || isNextStopDestination(pos.coords.latitude, pos.coords.longitude, state.rideTarget)) {
+            triggerBell(false, d);
+          }
         },
         () => {},
         { enableHighAccuracy: true }
@@ -2211,7 +2250,19 @@
     }
     updateRideWatchBar(null);
     renderRideWatchButton();
-    showToast(`Watching distance to ${alight.stop_name}`);
+    logCurrentTrip({ auto: true });
+
+    const isOneStopRide =
+      board &&
+      alight &&
+      board.shape_id === alight.shape_id &&
+      alight.stop_sequence - board.stop_sequence === 1;
+    if (isOneStopRide || isNextStopDestination(state.userLat, state.userLon, state.rideTarget)) {
+      const distM = distanceMeters(state.userLat, state.userLon, alight.lat, alight.lon);
+      triggerBell(false, distM, "Next stop is already your destination");
+    } else {
+      showToast(`Watching distance to ${alight.stop_name}`);
+    }
   }
 
   function stopRideWatch(clearBell) {
@@ -2272,17 +2323,27 @@
       state.rideTarget.lon
     );
     updateRideWatchBar(d);
-    if (d <= 400) triggerBell(false, d);
+    if (d <= 400 || isNextStopDestination(vehicles.lat, vehicles.lon, state.rideTarget)) {
+      triggerBell(false, d);
+    }
   }
 
-  function triggerBell(isTest, distM) {
+  function triggerBell(isTest, distM, reasonOverride) {
     if (state.bellTriggered && !isTest) return;
     if (!isTest) state.bellTriggered = true;
-    const name = state.rideTarget?.name || "your stop";
-    const dLabel = distM != null ? `~${Math.round(distM)} m away` : "approaching";
+    const name = state.rideTarget?.name || "your destination";
+    const dLabel =
+      reasonOverride || (distM != null ? `~${Math.round(distM)} m away` : "approaching");
 
     $("bell-banner-sub").textContent = `Approaching ${name} (${dLabel})`;
     $("bell-banner").classList.remove("is-hidden");
+
+    const modalSub = $("bell-modal-sub");
+    if (modalSub) {
+      modalSub.textContent = `Get ready to alight at ${name} (${dLabel}). Ring the bus bell now.`;
+    }
+    $("bell-backdrop")?.classList.remove("is-hidden");
+    $("bell-modal")?.classList.remove("is-hidden");
 
     try {
       navigator.vibrate?.([250, 120, 250, 120, 400]);
@@ -2321,6 +2382,8 @@
 
   function dismissBell() {
     $("bell-banner").classList.add("is-hidden");
+    $("bell-backdrop")?.classList.add("is-hidden");
+    $("bell-modal")?.classList.add("is-hidden");
     if (state.rideWatchActive) stopRideWatch(false);
     state.bellTriggered = false;
   }
@@ -2657,15 +2720,12 @@
 
   function renderImpact(data) {
     $("impact-wait").textContent = `${Math.round(data.total_wait_saved_min)} min`;
-    $("impact-wait-sub").textContent =
-      data.avg_wait_min != null ? `avg wait ${data.avg_wait_min} min` : "no waits logged yet";
     $("impact-money").textContent = `RM ${data.total_money_saved_rm.toFixed(2)}`;
     $("impact-co2").textContent = `${data.total_co2_saved_kg.toFixed(2)} kg`;
-    $("impact-co2-sub").textContent = `≈ ${data.phone_charges_equiv} phone charges`;
 
     const tripsBox = $("impact-trips");
     if (!data.recent_trips.length) {
-      tripsBox.innerHTML = '<div class="impact-empty">No trips in this range yet — log your ride above.</div>';
+      tripsBox.innerHTML = '<div class="impact-empty">No trips recorded in this range yet.</div>';
       return;
     }
     tripsBox.innerHTML = data.recent_trips
@@ -2687,11 +2747,21 @@
       .join("");
   }
 
-  async function logCurrentTrip() {
+  async function logCurrentTrip(options = {}) {
+    const { auto = false } = options;
     const facts = currentPlanFacts();
+    const tripKey = `${state.routeId}|${facts.boarding}|${facts.alighting || facts.boarding}`;
+    const nowMs = Date.now();
+    if (
+      auto &&
+      state.lastAutoLoggedKey === tripKey &&
+      nowMs - state.lastAutoLoggedAt < 300000
+    ) {
+      return;
+    }
+
     const plan = state.lastPlanResponse;
     const primaryBus = (state.lastEtaResponse?.upcoming_buses || []).find((b) => !b.is_stale);
-    const my50 = $("chk-my50").checked;
     const waitMin = primaryBus ? Math.max(0, primaryBus.eta_mid_min - 2) : null;
     const payload = {
       user_id: "web-commuter",
@@ -2706,7 +2776,7 @@
       alighting_stop_name: facts.alighting || facts.boarding,
       distance_km: null,
       grab_est_rm: null,
-      bus_fare_rm: my50 ? 0.0 : 1.0,
+      bus_fare_rm: 1.0,
     };
 
     if (state.lastAltResponse?.grab?.available) {
@@ -2716,7 +2786,10 @@
     if (payload.distance_km == null && plan?.alighting_stop) {
       const bs = plan.boarding_stop;
       const as = plan.alighting_stop;
-      payload.distance_km = round1(distanceMeters(bs.lat, bs.lon, as.lat, as.lon) / 1000);
+      payload.distance_km = Math.max(0.3, round1(distanceMeters(bs.lat, bs.lon, as.lat, as.lon) / 1000));
+    }
+    if (payload.grab_est_rm == null && payload.distance_km != null) {
+      payload.grab_est_rm = Math.max(5.0, round1(3.0 + payload.distance_km * 1.4));
     }
 
     try {
@@ -2726,36 +2799,21 @@
         body: JSON.stringify(payload),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      await loadImpact();
-      showToast("Trip logged to your impact report");
+      if (auto) {
+        state.lastAutoLoggedKey = tripKey;
+        state.lastAutoLoggedAt = nowMs;
+      }
+      if (state.impactModalOpen) await loadImpact();
+      showToast(auto ? "Trip recorded to Impact" : "Trip logged to your impact report");
     } catch (err) {
       console.error("log trip error", err);
-      showToast("Could not log trip", "warn");
+      if (!auto) showToast("Could not log trip", "warn");
     }
   }
 
-  function promptLogImpactTrip() {
+  async function promptLogImpactTrip() {
+    await logCurrentTrip({ auto: true });
     setImpactModal(true);
-  }
-
-  async function copyImpactReport() {
-    try {
-      const res = await fetch(`/api/impact?range=${state.impactRange}`);
-      const d = await res.json();
-      const report = [
-        `# JomBas Commute Impact (${state.impactRange})`,
-        ``,
-        `- Trips logged: **${d.trips_count}** (caught ${d.caught_count})`,
-        `- Wait time saved: **${Math.round(d.total_wait_saved_min)} min** (avg wait ${d.avg_wait_min ?? "—"} min)`,
-        `- Money saved vs Grab: **RM ${d.total_money_saved_rm.toFixed(2)}**`,
-        `- CO₂ saved: **${d.total_co2_saved_kg.toFixed(2)} kg** (≈ ${d.phone_charges_equiv} phone charges)`,
-        `- Distance bussed: **${d.total_distance_km} km**`,
-      ].join("\n");
-      copyToClipboard(report);
-      showToast("Impact report copied as Markdown");
-    } catch (err) {
-      console.error("copy report error", err);
-    }
   }
 
   // ------------------------------------------------------------------------
