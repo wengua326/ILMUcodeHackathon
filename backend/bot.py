@@ -171,32 +171,12 @@ class JomBasTelegramBot:
     async def cmd_start(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.effective_chat:
             return
-        buttons = [
-            [
-                InlineKeyboardButton(
-                    f"🚌 {p['label']}", callback_data=f"preset:{p['id']}"
-                )
-            ]
-            for p in COMMUTE_PRESETS
-        ]
         chat_id = update.effective_chat.id
         text = (
             f"🛡️ *Safe Ride Chat ID:* `{chat_id}`\n"
-            "_(Tap the number above to copy for 1-tap Silent SOS & Live Location)_\n\n"
-            "👋 *Selamat datang ke JomBas!*\n"
-            "Your proactive Rapid KL commute assistant — tells you *exactly when to leave* "
-            "based on live bus GPS, walking time, and KL rain.\n\n"
-            "Pick a quick KL route preset below, or run:\n"
-            "• `/id` — show your Safe Ride Chat ID anytime\n"
-            "• `/setup <route>` — e.g. `/setup T789` or `/setup 783`\n"
-            "• `/now` — instant bus & leave-time check\n"
-            "• `/watch` — proactive *Leave Now* alerts for 60 min\n"
-            "• `/stopwatch` — pause alerts\n"
-            "• `/stats` — your wait-time & trips log"
+            "_(Tap the number above to copy for 1-tap SOS & Live Location in JomBas)_"
         )
-        await update.effective_chat.send_message(
-            text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons)
-        )
+        await update.effective_chat.send_message(text, parse_mode="Markdown")
 
     async def cmd_id(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.effective_chat:

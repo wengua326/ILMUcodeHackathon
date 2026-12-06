@@ -307,7 +307,8 @@ def test_safe_ride_telegram_silent_send_and_validation(client: TestClient):
             )
             assert res_sos.status_code == 200
             sos_payload = mock_post.call_args.kwargs["json"]
-            assert "SILENT SOS" in sos_payload["text"]
+            assert "SOS — JomBas Safe Ride" in sos_payload["text"]
+            assert "Please call me now or meet me near" in sos_payload["text"]
             assert "https://jombas.onrender.com/safe/sos1" in sos_payload["text"]
             assert "maps.google.com" not in sos_payload["text"]
 

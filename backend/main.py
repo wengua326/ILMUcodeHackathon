@@ -432,10 +432,10 @@ def api_safe_ride_telegram_send(payload: SafeRideTelegramRequest) -> dict[str, A
     stop = payload.stop_name or "your stop"
     if payload.mode == "sos":
         text = (
-            f"🚨 *SILENT SOS — JomBas Safe Ride*\n"
+            f"🚨 *SOS — JomBas Safe Ride*\n"
             f"I feel unsafe on Rapid KL *{payload.route_short_name}*{plate}.\n"
-            f"📍 Live location: {payload.share_url}\n"
-            f"Please call or meet me near *{stop}*."
+            f"Live location: {payload.share_url}\n"
+            f"Please call me now or meet me near *{stop}*."
         )
     else:
         text = (
