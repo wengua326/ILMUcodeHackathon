@@ -104,6 +104,7 @@ class JomBasTelegramBot:
 
         self.app = Application.builder().token(self.token).build()
         self.app.add_handler(CommandHandler("start", self.cmd_start))
+        self.app.add_handler(CommandHandler("id", self.cmd_id))
         self.app.add_handler(CommandHandler("setup", self.cmd_setup))
         self.app.add_handler(CommandHandler("now", self.cmd_now))
         self.app.add_handler(CommandHandler("watch", self.cmd_watch))
@@ -178,11 +179,15 @@ class JomBasTelegramBot:
             ]
             for p in COMMUTE_PRESETS
         ]
+        chat_id = update.effective_chat.id
         text = (
+            f"🛡️ *Safe Ride Chat ID:* `{chat_id}`\n"
+            "_(Tap the number above to copy for 1-tap Silent SOS & Live Location)_\n\n"
             "👋 *Selamat datang ke JomBas!*\n"
             "Your proactive Rapid KL commute assistant — tells you *exactly when to leave* "
             "based on live bus GPS, walking time, and KL rain.\n\n"
             "Pick a quick KL route preset below, or run:\n"
+            "• `/id` — show your Safe Ride Chat ID anytime\n"
             "• `/setup <route>` — e.g. `/setup T789` or `/setup 783`\n"
             "• `/now` — instant bus & leave-time check\n"
             "• `/watch` — proactive *Leave Now* alerts for 60 min\n"
@@ -191,6 +196,16 @@ class JomBasTelegramBot:
         )
         await update.effective_chat.send_message(
             text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons)
+        )
+
+    async def cmd_id(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not update.effective_chat:
+            return
+        chat_id = update.effective_chat.id
+        await update.effective_chat.send_message(
+            f"🛡️ Your JomBas Safe Ride Chat ID:\n`{chat_id}`\n\n"
+            "Tap to copy and paste it into Safe Ride in JomBas.",
+            parse_mode="Markdown",
         )
 
     async def cmd_setup(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

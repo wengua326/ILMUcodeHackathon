@@ -254,3 +254,76 @@ def test_impact_myt_day_anchoring(tmp_path):
     assert d["trips_count"] == 0  # yesterday excluded from Today
     d_all = db.get_impact_stats("all")
     assert d_all["trips_count"] == 1
+
+
+def test_safe_ride_telegram_silent_send_and_validation(client: TestClient):
+    from unittest.mock import MagicMock, patch
+
+    # 1. Invalid non-numeric Chat ID -> HTTP 400
+    with patch("backend.main._telegram_token", return_value="12345:TESTTOKEN"):
+        bad = client.post(
+            "/api/safe-rides/telegram",
+            json={
+                "chat_id": "not_a_number",
+                "mode": "sos",
+                "route_short_name": "T815",
+                "share_url": "https://jombas.onrender.com/safe/abc123",
+            },
+        )
+        assert bad.status_code == 400
+        assert "number" in bad.json()["detail"].lower()
+
+        # 2. Valid Share + Silent SOS -> calls Telegram sendMessage cleanly without maps.google.com
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"ok": True, "result": {"message_id": 42}}
+
+        with patch("backend.main.httpx.post", return_value=mock_resp) as mock_post:
+            res_share = client.post(
+                "/api/safe-rides/telegram",
+                json={
+                    "chat_id": "987654321",
+                    "mode": "share",
+                    "route_short_name": "T815",
+                    "license_plate": "VH4270",
+                    "share_url": "https://jombas.onrender.com/safe/live1",
+                },
+            )
+            assert res_share.status_code == 200
+            assert res_share.json()["sent"] is True
+            sent_payload = mock_post.call_args.kwargs["json"]
+            assert "https://jombas.onrender.com/safe/live1" in sent_payload["text"]
+            assert "maps.google.com" not in sent_payload["text"]
+
+            res_sos = client.post(
+                "/api/safe-rides/telegram",
+                json={
+                    "chat_id": "987654321",
+                    "mode": "sos",
+                    "route_short_name": "T815",
+                    "stop_name": "PERPUSTAKAAN UM",
+                    "share_url": "https://jombas.onrender.com/safe/sos1",
+                },
+            )
+            assert res_sos.status_code == 200
+            sos_payload = mock_post.call_args.kwargs["json"]
+            assert "SILENT SOS" in sos_payload["text"]
+            assert "https://jombas.onrender.com/safe/sos1" in sos_payload["text"]
+            assert "maps.google.com" not in sos_payload["text"]
+
+        # 3. Telegram API error (e.g. user didn't tap Start) -> HTTP 400 with guidance
+        err_resp = MagicMock()
+        err_resp.status_code = 400
+        err_resp.json.return_value = {"ok": False, "description": "Bad Request: chat not found"}
+        with patch("backend.main.httpx.post", return_value=err_resp):
+            fail_res = client.post(
+                "/api/safe-rides/telegram",
+                json={
+                    "chat_id": "987654321",
+                    "mode": "sos",
+                    "route_short_name": "T815",
+                    "share_url": "https://jombas.onrender.com/safe/sos1",
+                },
+            )
+            assert fail_res.status_code == 400
+            assert "Start" in fail_res.json()["detail"]

@@ -51,6 +51,7 @@
     activeShareUrl: null,
     safeWatchId: null,
     safeLastPatchAt: 0,
+    telegramBotInfo: null,
     // Impact
     impactRange: "day",
     lastAutoLoggedKey: null,
@@ -349,16 +350,19 @@
 
     // Saved trusted contact (localStorage only)
     const savedName = localStorage.getItem("jombas_contact_name");
-    const savedPhone = localStorage.getItem("jombas_contact_phone");
+    const savedTgId = localStorage.getItem("jombas_telegram_chat_id");
     if (savedName) $("safe-contact-name").value = savedName;
-    if (savedPhone) $("safe-contact-phone").value = savedPhone;
-    ["safe-contact-name", "safe-contact-phone"].forEach((id) => {
-      $(id).addEventListener("input", () => {
+    if (savedTgId && $("safe-telegram-id")) $("safe-telegram-id").value = savedTgId;
+    ["safe-contact-name", "safe-telegram-id"].forEach((id) => {
+      $(id)?.addEventListener("input", () => {
         localStorage.setItem(
           "jombas_contact_name",
           $("safe-contact-name").value.trim() || "Roommate"
         );
-        localStorage.setItem("jombas_contact_phone", $("safe-contact-phone").value.trim());
+        localStorage.setItem(
+          "jombas_telegram_chat_id",
+          ($("safe-telegram-id")?.value || "").trim()
+        );
       });
     });
 
@@ -2424,7 +2428,29 @@
     state.safeModalOpen = open;
     $("safe-ride-modal").classList.toggle("is-hidden", !open);
     $("safe-backdrop").classList.toggle("is-hidden", !open);
-    if (open) updateEmergencyReadout();
+    if (open) {
+      updateEmergencyReadout();
+      loadTelegramBotInfo();
+    }
+  }
+
+  async function loadTelegramBotInfo() {
+    const linkEl = $("safe-bot-link");
+    if (!linkEl) return;
+    if (!state.telegramBotInfo) {
+      try {
+        const res = await fetch("/api/safe-rides/telegram-info");
+        if (res.ok) state.telegramBotInfo = await res.json();
+      } catch (err) {
+        console.warn("telegram-info fetch error", err);
+      }
+    }
+    const username = state.telegramBotInfo?.bot_username;
+    if (username) {
+      linkEl.href = `https://t.me/${username}?start=saferide`;
+      linkEl.textContent = `Open @${username} & tap Start to get Chat ID ↗`;
+      linkEl.classList.remove("is-hidden");
+    }
   }
 
   function currentPlanFacts() {
@@ -2462,25 +2488,28 @@
     $("er-loc-val").textContent = nearest
       ? `Near ${nearest.stop_name} (${state.userLat.toFixed(4)}, ${state.userLon.toFixed(4)})`
       : `${state.userLat.toFixed(4)}, ${state.userLon.toFixed(4)}`;
-
-    const phone = ($("safe-contact-phone").value || "").replace(/\D/g, "");
-    const name = ($("safe-contact-name").value || "").trim() || "Roommate";
-    const dial = $("dial-contact");
-    if (phone.length >= 9) {
-      dial.classList.remove("is-hidden");
-      dial.href = `tel:${phone}`;
-      dial.textContent = `Call ${name}`;
-    } else {
-      dial.classList.add("is-hidden");
-    }
   }
 
-  function normalizeWaPhone(raw) {
-    const digits = (raw || "").replace(/\D/g, "");
-    if (!digits) return "";
-    if (digits.startsWith("60")) return digits;
-    if (digits.startsWith("0")) return `60${digits.slice(1)}`;
-    return `60${digits}`;
+  async function sendSafeTelegram(mode, shareUrl, stopName) {
+    const facts = currentPlanFacts();
+    const chatId = ($("safe-telegram-id")?.value || "").trim();
+    const res = await fetch("/api/safe-rides/telegram", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        mode,
+        route_short_name: facts.routeShort,
+        license_plate: facts.plate,
+        stop_name: stopName || facts.alighting || facts.boarding,
+        share_url: shareUrl,
+      }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, detail: body.detail || `Telegram error (${res.status})` };
+    }
+    return { ok: true };
   }
 
   async function pushLiveSafeCoords(lat, lon, force = false) {
@@ -2551,6 +2580,17 @@
   }
 
   async function startShareLocation() {
+    const chatId = ($("safe-telegram-id")?.value || "").trim();
+    if (!chatId) {
+      $("safe-telegram-id")?.focus();
+      showToast("Enter recipient's Telegram Chat ID first", "warn");
+      return;
+    }
+
+    const btn = $("btn-start-share");
+    const label = $("share-btn-label");
+    if (btn) btn.disabled = true;
+    if (label) label.textContent = "Sending…";
     try {
       const facts = currentPlanFacts();
       const loc = await getSOSLocation();
@@ -2560,23 +2600,20 @@
         await pushLiveSafeCoords(loc.lat, loc.lon, true);
       }
 
-      const phone = normalizeWaPhone($("safe-contact-phone").value);
-      const mapPin = `https://maps.google.com/?q=${loc.lat.toFixed(5)},${loc.lon.toFixed(5)}`;
-      const msg = `Track my live location on Rapid KL ${facts.routeShort}${facts.plate ? ` (Plate ${facts.plate})` : ""}: ${state.activeShareUrl} · Map pin: ${mapPin}`;
-      if (phone) {
-        window.open(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`, "_blank", "noopener");
-      } else if (navigator.share) {
-        navigator.share({ title: "JomBas Live Location", text: msg, url: state.activeShareUrl }).catch(() => {
-          copyToClipboard(msg);
-          showToast("Live location link copied to clipboard");
-        });
+      const tg = await sendSafeTelegram("share", state.activeShareUrl, facts.alighting || facts.boarding);
+      if (tg.ok) {
+        showToast("Live location sent silently via Telegram");
       } else {
-        copyToClipboard(msg);
-        showToast("Live location link copied — add WhatsApp number to send directly");
+        showToast(tg.detail, "warn");
       }
     } catch (err) {
       console.error("live location share error", err);
-      showToast("Could not start live location sharing", "warn");
+      showToast("Could not send live location", "warn");
+    } finally {
+      if (btn) btn.disabled = false;
+      if (label) {
+        label.textContent = state.activeSafeToken ? "Resend Live Link" : "Share Live Location";
+      }
     }
   }
 
@@ -2628,32 +2665,38 @@
   }
 
   async function silentSOS() {
-    const facts = currentPlanFacts();
-    const loc = await getSOSLocation();
-    if (!state.activeSafeToken) {
-      try {
-        await beginLiveLocationSession(loc);
-      } catch (err) {
-        console.warn("SOS live link fallback:", err);
-      }
-    } else {
-      await pushLiveSafeCoords(loc.lat, loc.lon, true);
+    const chatId = ($("safe-telegram-id")?.value || "").trim();
+    if (!chatId) {
+      $("safe-telegram-id")?.focus();
+      showToast("Enter recipient's Telegram Chat ID first", "warn");
+      return;
     }
 
-    const stop = facts.alighting || facts.boarding;
-    const mapPin = `https://maps.google.com/?q=${loc.lat.toFixed(5)},${loc.lon.toFixed(5)}`;
-    const liveTrack = state.activeShareUrl ? ` · Live map: ${state.activeShareUrl}` : "";
-    const msg =
-      `SOS — I feel unsafe on Rapid KL ${facts.routeShort}` +
-      `${facts.plate ? ` (Plate: ${facts.plate})` : ""}. ` +
-      `Pin: ${mapPin}${liveTrack}. Please call or meet me near ${stop}.`;
+    const btn = $("btn-silent-sos");
+    const span = btn?.querySelector("span");
+    if (btn) btn.disabled = true;
+    if (span) span.textContent = "Sending SOS…";
+    try {
+      const facts = currentPlanFacts();
+      const loc = await getSOSLocation();
+      if (!state.activeSafeToken) {
+        await beginLiveLocationSession(loc);
+      } else {
+        await pushLiveSafeCoords(loc.lat, loc.lon, true);
+      }
 
-    const phone = normalizeWaPhone($("safe-contact-phone").value);
-    if (phone) {
-      window.open(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`, "_blank", "noopener");
-    } else {
-      copyToClipboard(msg);
-      showToast("SOS message copied — add a WhatsApp number to send directly", "warn");
+      const tg = await sendSafeTelegram("sos", state.activeShareUrl, facts.alighting || facts.boarding);
+      if (tg.ok) {
+        showToast("Silent SOS sent via Telegram");
+      } else {
+        showToast(tg.detail, "warn");
+      }
+    } catch (err) {
+      console.error("silent SOS error", err);
+      showToast("Could not send Silent SOS", "warn");
+    } finally {
+      if (btn) btn.disabled = false;
+      if (span) span.textContent = "Silent SOS";
     }
   }
 

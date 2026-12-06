@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import logging
+import os
+import re
 import secrets
 import time as _time
 from datetime import datetime
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+
+import httpx
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -176,6 +180,15 @@ class SafeRidePatchRequest(BaseModel):
     status: str | None = Field(default=None, pattern="^(arrived_safe|ended)$")
     last_lat: float | None = Field(default=None, ge=-90, le=90)
     last_lon: float | None = Field(default=None, ge=-180, le=180)
+
+
+class SafeRideTelegramRequest(BaseModel):
+    chat_id: str = Field(min_length=3, max_length=32)
+    mode: str = Field(pattern="^(share|sos)$")
+    route_short_name: str = Field(default="T815", max_length=32)
+    license_plate: str | None = Field(default=None, max_length=32)
+    stop_name: str | None = Field(default=None, max_length=120)
+    share_url: str = Field(min_length=8, max_length=256)
 
 
 class ScheduleParseRequest(BaseModel):
@@ -366,6 +379,93 @@ def api_create_safe_ride(payload: SafeRideCreateRequest) -> dict[str, Any]:
     if payload.last_lat is not None and payload.last_lon is not None:
         db.update_safe_ride(token, last_lat=payload.last_lat, last_lon=payload.last_lon)
     return {"token": token, "share_url": f"/safe/{token}", "ride": ride}
+
+
+_cached_tg_username: str | None = None
+
+
+def _telegram_token() -> str:
+    return TELEGRAM_BOT_TOKEN or os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+
+
+def _get_telegram_bot_username() -> str | None:
+    global _cached_tg_username
+    token = _telegram_token()
+    if not token:
+        return None
+    if _cached_tg_username:
+        return _cached_tg_username
+    try:
+        resp = httpx.get(f"https://api.telegram.org/bot{token}/getMe", timeout=4.0)
+        data = resp.json()
+        if resp.status_code == 200 and data.get("ok"):
+            _cached_tg_username = (data.get("result") or {}).get("username")
+            return _cached_tg_username
+    except Exception as exc:
+        logger.warning("Telegram getMe warning: %s", exc)
+    return None
+
+
+@app.get("/api/safe-rides/telegram-info")
+def api_safe_ride_telegram_info() -> dict[str, Any]:
+    return {
+        "configured": bool(_telegram_token()),
+        "bot_username": _get_telegram_bot_username(),
+    }
+
+
+@app.post("/api/safe-rides/telegram")
+def api_safe_ride_telegram_send(payload: SafeRideTelegramRequest) -> dict[str, Any]:
+    """Send 1-tap silent SOS or Live Location alert directly via Telegram Bot API."""
+    token = _telegram_token()
+    if not token:
+        raise HTTPException(status_code=503, detail="Telegram bot token not configured on server.")
+
+    chat_id = payload.chat_id.strip()
+    if not re.match(r"^-?\d+$", chat_id):
+        raise HTTPException(
+            status_code=400,
+            detail="Telegram Chat ID must be a number (open the bot and tap Start to get your ID).",
+        )
+
+    plate = f" (Plate {payload.license_plate})" if payload.license_plate else ""
+    stop = payload.stop_name or "your stop"
+    if payload.mode == "sos":
+        text = (
+            f"🚨 *SILENT SOS — JomBas Safe Ride*\n"
+            f"I feel unsafe on Rapid KL *{payload.route_short_name}*{plate}.\n"
+            f"📍 Live location: {payload.share_url}\n"
+            f"Please call or meet me near *{stop}*."
+        )
+    else:
+        text = (
+            f"📍 *Live Location — JomBas Safe Ride*\n"
+            f"I'm on Rapid KL *{payload.route_short_name}*{plate}.\n"
+            f"Track my live location: {payload.share_url}"
+        )
+
+    try:
+        resp = httpx.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            json={"chat_id": chat_id, "text": text, "parse_mode": "Markdown"},
+            timeout=8.0,
+        )
+        data = resp.json()
+    except Exception as exc:
+        logger.warning("Telegram sendMessage failed: %s", exc)
+        raise HTTPException(status_code=502, detail="Could not reach Telegram right now.")
+
+    if resp.status_code != 200 or not data.get("ok"):
+        desc = data.get("description") or f"HTTP {resp.status_code}"
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Telegram could not deliver: {desc}. "
+                "Make sure the recipient opened the bot and tapped Start."
+            ),
+        )
+
+    return {"sent": True, "mode": payload.mode}
 
 
 @app.get("/api/safe-rides/{token}")

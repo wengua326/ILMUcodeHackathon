@@ -2528,6 +2528,18 @@ button:not(:disabled):active,
   gap: 8px;
 }
 
+.safe-bot-hint {
+  align-self: flex-start;
+  font-size: 0.77rem;
+  font-weight: 600;
+  color: var(--cobalt);
+  text-decoration: none;
+}
+
+.safe-bot-hint:hover {
+  text-decoration: underline;
+}
+
 .safe-field {
   display: flex;
   flex-direction: column;

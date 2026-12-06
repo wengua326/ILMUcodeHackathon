@@ -25,7 +25,7 @@
     crossorigin=""
   />
 
-  <link rel="stylesheet" href="/static/styles.css?v=13" />
+  <link rel="stylesheet" href="/static/styles.css?v=15" />
 </head>
 <body>
   <div class="app-viewport">
@@ -536,10 +536,13 @@
           <input id="safe-contact-name" type="text" placeholder="Roommate" maxlength="40" />
         </label>
         <label class="safe-field">
-          <span>WhatsApp (MY)</span>
-          <input id="safe-contact-phone" type="tel" placeholder="012-3456789" maxlength="16" />
+          <span>Telegram Chat ID</span>
+          <input id="safe-telegram-id" type="text" inputmode="numeric" placeholder="e.g. 123456789" maxlength="24" />
         </label>
       </div>
+      <a id="safe-bot-link" class="safe-bot-hint is-hidden" href="#" target="_blank" rel="noopener">
+        Get Chat ID via Telegram Bot ↗
+      </a>
     </div>
 
     <div class="safe-section">
@@ -555,7 +558,7 @@
           <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
             <path d="m12 3 9.5 17h-19L12 3ZM12 10v4M12 17h.01" />
           </svg>
-          <span>Silent SOS (WhatsApp)</span>
+          <span>Silent SOS</span>
         </button>
       </div>
       <div id="share-active-row" class="safe-live-bar is-hidden">
@@ -576,7 +579,6 @@
         <a id="dial-999" class="dial-btn is-police" href="tel:999">Call 999 — Malaysia Emergency (MERS)</a>
         <a class="dial-btn" href="tel:0379677070">Call UM Campus Security (03-7967 7070)</a>
         <a class="dial-btn" href="tel:0378852585">Call Rapid KL Helpline (03-7885 2585)</a>
-        <a id="dial-contact" class="dial-btn is-contact is-hidden" href="#">Call contact</a>
       </div>
     </div>
   </div>
@@ -650,6 +652,6 @@
     integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
     crossorigin=""
   ></script>
-  <script src="/static/app.js?v=13"></script>
+  <script src="/static/app.js?v=15"></script>
 </body>
 </html>
