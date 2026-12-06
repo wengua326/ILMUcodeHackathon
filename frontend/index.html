@@ -25,7 +25,7 @@
     crossorigin=""
   />
 
-  <link rel="stylesheet" href="/static/styles.css?v=8" />
+  <link rel="stylesheet" href="/static/styles.css?v=9" />
 </head>
 <body>
   <div class="app-viewport">
@@ -192,73 +192,101 @@
         <span class="sheet-handle-bar" aria-hidden="true"></span>
       </div>
 
-      <!-- Unified AI-First Command Bar (Sticky inside panel) -->
+      <!-- Structured Stop + Leave At + Return Planner (Sticky inside panel) -->
       <div class="command-zone">
-        <div class="ask-shell" id="ask-shell">
-          <svg class="ico ask-leading-ico" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z" />
-          </svg>
-          <input
-            id="ask-input"
-            type="text"
-            placeholder="To where & reach by when?"
-            autocomplete="off"
-            aria-label="Ask JomBas where and when you want to go"
-          />
-          <button
-            id="btn-toggle-manual"
-            class="ask-icon-btn"
-            type="button"
-            aria-expanded="false"
-            aria-controls="manual-drawer"
-            title="Pick stop or time manually"
-          >
-            <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 6h16M4 12h16M4 18h16" />
-              <circle cx="9" cy="6" r="2" fill="currentColor" />
-              <circle cx="15" cy="12" r="2" fill="currentColor" />
-              <circle cx="11" cy="18" r="2" fill="currentColor" />
+        <div class="planner-card">
+          <!-- From row: auto-detected from user location -->
+          <div class="planner-from-row">
+            <svg class="ico ico-xs planner-ico-user" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="7" r="4" fill="currentColor" />
+              <path d="M5 21a7 7 0 0 1 14 0" fill="currentColor" />
             </svg>
-          </button>
-          <button id="btn-ask-plan" class="ask-submit-btn" type="button" aria-label="Plan trip">
-            <span id="ask-btn-label">Go</span>
-          </button>
-        </div>
+            <span class="planner-from-key">From</span>
+            <span id="planner-from-name" class="planner-from-name">Detecting nearest stop…</span>
+            <span id="planner-from-route" class="planner-route-chip">T815</span>
+          </div>
 
-        <!-- Quick prompt chips (calm, 1-tap helpers) -->
-        <div id="quick-chips" class="quick-chips" aria-label="Quick destinations">
-          <button class="quick-chip" type="button" data-prompt="Perpustakaan UM">Perpustakaan UM</button>
-          <button class="quick-chip" type="button" data-prompt="MRT Phileo Damansara">MRT Phileo</button>
-          <button class="quick-chip" type="button" data-prompt="FSKTM">FSKTM</button>
-        </div>
-
-        <!-- Collapsible Manual Refine Drawer (hidden by default for zero clutter) -->
-        <div id="manual-drawer" class="manual-drawer is-hidden">
-          <div class="manual-grid">
-            <div class="field-group">
-              <label class="field-label" for="dest-search">Destination</label>
-              <div class="dest-search-wrap">
-                <input
-                  id="dest-search"
-                  type="search"
-                  placeholder="Stop or landmark…"
-                  autocomplete="off"
-                />
-                <button id="btn-clear-dest" class="dest-clear-btn is-hidden" type="button" title="Clear destination">
-                  <svg class="ico ico-xs" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M18 6 6 18M6 6l12 12" />
-                  </svg>
-                </button>
-                <div id="dest-results" class="dest-results is-hidden" role="listbox"></div>
-              </div>
+          <!-- To row: reachable stops dropdown + filter -->
+          <div class="planner-to-wrap">
+            <div class="planner-to-shell" id="planner-to-shell">
+              <svg class="ico ico-sm planner-ico-dest" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z" fill="currentColor" />
+              </svg>
+              <input
+                id="dest-stop-input"
+                type="text"
+                placeholder="To which reachable stop?"
+                autocomplete="off"
+                role="combobox"
+                aria-expanded="false"
+                aria-controls="dest-stop-menu"
+                aria-label="Choose reachable destination bus stop"
+              />
+              <button id="btn-clear-dest" class="planner-inline-btn is-hidden" type="button" title="Clear destination">
+                <svg class="ico ico-xs" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
+              </button>
+              <button
+                id="btn-toggle-stops"
+                class="dest-chevron-btn"
+                type="button"
+                aria-label="Show reachable stops"
+                title="Show reachable stops"
+              >
+                <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </button>
             </div>
+            <div id="dest-stop-menu" class="dest-results dest-stop-menu is-hidden" role="listbox" aria-label="Reachable bus stops"></div>
+          </div>
 
-            <div class="field-group field-time">
-              <label class="field-label" for="depart-time-input">Depart</label>
-              <input id="depart-time-input" type="time" value="08:30" aria-label="Departure time (MYT)" />
+          <!-- Leave at + Now reset + Return trip toggle -->
+          <div class="planner-time-row">
+            <label class="planner-time-field" for="depart-time-input">
+              <svg class="ico ico-xs planner-ico-clock" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 7v5l3 2" />
+              </svg>
+              <span class="planner-time-label">Leave at</span>
+              <input id="depart-time-input" type="time" aria-label="Leave at time (MYT)" />
+            </label>
+            <button id="btn-time-now" class="time-now-btn is-active" type="button" title="Use current time">
+              Now
+            </button>
+            <button
+              id="btn-toggle-return"
+              class="return-toggle-btn"
+              type="button"
+              aria-expanded="false"
+              aria-controls="return-drawer"
+              title="Add a return trip"
+            >
+              + Return
+            </button>
+          </div>
+
+          <!-- Collapsible Return Trip Drawer -->
+          <div id="return-drawer" class="return-drawer is-hidden">
+            <div class="return-grid">
+              <label class="field-group" for="return-stop-select">
+                <span class="field-label">Return to</span>
+                <select id="return-stop-select" class="return-select" aria-label="Return destination stop"></select>
+              </label>
+              <label class="field-group field-return-time" for="return-time-input">
+                <span class="field-label">Return at</span>
+                <input id="return-time-input" type="time" aria-label="Return leave time (MYT)" />
+              </label>
             </div>
+            <button id="btn-plan-roundtrip" class="roundtrip-submit-btn" type="button">
+              Plan round trip
+            </button>
           </div>
         </div>
+
+        <!-- Quick stop chips (calm, 1-tap reachable stops) -->
+        <div id="quick-chips" class="quick-chips" aria-label="Quick reachable stops"></div>
       </div>
 
       <!-- Scrollable Body inside Commuter Sheet -->
@@ -393,6 +421,13 @@
                 <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0" />
               </svg>
               <span>On the bus</span>
+            </button>
+            <button id="btn-plan-return" class="action-btn is-hidden" type="button">
+              <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M9 14 4 9l5-5" />
+                <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11" />
+              </svg>
+              <span>Plan return</span>
             </button>
             <button id="btn-missed-bus" class="action-btn" type="button">
               <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
@@ -651,6 +686,6 @@
     integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
     crossorigin=""
   ></script>
-  <script src="/static/app.js?v=8"></script>
+  <script src="/static/app.js?v=9"></script>
 </body>
 </html>

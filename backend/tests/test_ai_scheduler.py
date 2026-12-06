@@ -443,3 +443,51 @@ def test_any_location_geocodes_and_picks_nearest_stop_and_route(
         ["30000016", "T7890"], "pantai hillpark", origin_um, default_route_id="30000016"
     )
     assert chosen_route == "T7890"
+
+
+def test_structured_plan_trip_oneway_and_return(client: TestClient, store: GTFSStaticStore):
+    t815_stops = store.get_route_stops("30000016")
+    perpustakaan = next(s for s in t815_stops if "PERPUSTAKAAN" in s["stop_name"].upper())
+
+    # 1. One-way structured trip from FCSIT (3.1282, 101.6512) -> PERPUSTAKAAN UM
+    r1 = client.post(
+        "/api/schedule/plan-trip",
+        json={
+            "route_id": "30000016",
+            "user_lat": 3.1282,
+            "user_lon": 101.6512,
+            "dest_stop_id": perpustakaan["stop_id"],
+            "depart_time": "10:00",
+            "return_trip": False,
+            "save": False,
+        },
+    )
+    assert r1.status_code == 200
+    b1 = r1.json()
+    assert len(b1["legs"]) == 1
+    assert "error" not in b1["legs"][0]
+    assert b1["legs"][0]["destination"]["stop_id"] == perpustakaan["stop_id"]
+
+    # 2. Round-trip with Return leg back to outbound boarding stop at 17:30
+    r2 = client.post(
+        "/api/schedule/plan-trip",
+        json={
+            "route_id": "30000016",
+            "user_lat": 3.1282,
+            "user_lon": 101.6512,
+            "dest_stop_id": perpustakaan["stop_id"],
+            "depart_time": "10:00",
+            "return_trip": True,
+            "return_depart_time": "17:30",
+            "save": True,
+        },
+    )
+    assert r2.status_code == 200
+    b2 = r2.json()
+    assert len(b2["legs"]) == 2
+    assert len(b2["saved_ids"]) == 2
+    out_leg, ret_leg = b2["legs"]
+    assert "error" not in out_leg and "error" not in ret_leg
+    assert ret_leg["leg_label"] == "Return"
+    assert ret_leg["destination"]["stop_id"] == out_leg["boarding_stop_id"]
+    assert ret_leg["bus_departure_ts"] > out_leg["bus_departure_ts"]

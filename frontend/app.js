@@ -20,8 +20,10 @@
     // Trip planner state
     destination: null, // {type: 'stop'|'place', stop_id?, lat?, lon?, name}
     departTime: null, // MYT HH:MM
+    usingNowTime: true,
     manualBoardingStopId: null,
-    manualDrawerOpen: false,
+    destMenuOpen: false,
+    returnDrawerOpen: false,
     // Active scheduled leg ID (null = Live/Manual planner mode)
     activeScheduledId: null,
     scheduledLegs: [],
@@ -94,13 +96,13 @@
     bindEvents();
     initMobileSheet();
 
-    const now = new Date();
-    const mytNow = new Date(now.getTime() + (8 * 60 + now.getTimezoneOffset()) * 60000);
-    state.departTime = `${String(mytNow.getHours()).padStart(2, "0")}:${String(mytNow.getMinutes()).padStart(2, "0")}`;
+    state.departTime = getCurrentMytHHMM(0);
+    state.usingNowTime = true;
     $("depart-time-input").value = state.departTime;
 
     await Promise.all([loadRoutes(), preloadAllowedRouteStops()]);
     await selectRoute(state.routeId, state.stopId);
+    renderPlannerSummary();
     await loadSchedule();
     startAutoRefresh();
 
@@ -211,7 +213,7 @@
     document.addEventListener("click", (e) => {
       if (state.demoPopoverOpen && !e.target.closest(".demo-menu-wrap")) toggleDemoPopover(false);
       if (state.tripMoreOpen && !e.target.closest("#trip-more-wrap")) toggleTripMorePopover(false);
-      if (!e.target.closest(".dest-search-wrap")) hideDestResults();
+      if (state.destMenuOpen && !e.target.closest(".planner-to-wrap")) closeDestStopMenu();
     });
 
     document.addEventListener("keydown", (e) => {
@@ -221,69 +223,92 @@
         if (state.safeModalOpen) setSafeModal(false);
         if (state.impactModalOpen) setImpactModal(false);
         if (state.fakeCallActive) endFakeCall();
-        hideDestResults();
+        closeDestStopMenu();
       }
     });
 
-    // Unified AI Ask bar
-    $("btn-ask-plan").addEventListener("click", submitAskPrompt);
-    $("ask-input").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") submitAskPrompt();
-    });
-    $("ask-input").addEventListener("focus", () => {
+    // Structured Reachable-Stops Picker
+    const destInput = $("dest-stop-input");
+    destInput.addEventListener("focus", () => {
       if (window.innerWidth < 960 && sheetController) {
         sheetController.ensureExpanded();
       }
+      openDestStopMenu("");
     });
-
-    // Quick destination chips rendered per active route (T815 vs T789)
-    renderQuickChips();
-
-    // Manual Refine drawer toggle
-    $("btn-toggle-manual").addEventListener("click", () => {
-      state.manualDrawerOpen = !state.manualDrawerOpen;
-      $("manual-drawer").classList.toggle("is-hidden", !state.manualDrawerOpen);
-      $("btn-toggle-manual").setAttribute("aria-expanded", String(state.manualDrawerOpen));
-      if (state.manualDrawerOpen) $("dest-search").focus();
+    destInput.addEventListener("click", () => {
+      openDestStopMenu("");
     });
-
-    // Destination search inside manual drawer
-    $("dest-search").addEventListener("input", (e) => {
+    destInput.addEventListener("input", (e) => {
       const q = e.target.value.trim();
-      if (state.destination && state.destination.sourceInput !== q) {
-        clearDestination(false);
+      if (state.destination && state.destination.name !== q) {
+        $("btn-clear-dest").classList.add("is-hidden");
       }
-      if (state.destSearchTimer) clearTimeout(state.destSearchTimer);
-      if (q.length < 2) {
-        hideDestResults();
-        return;
+      openDestStopMenu(q);
+    });
+    $("btn-toggle-stops").addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (state.destMenuOpen) {
+        closeDestStopMenu();
+      } else {
+        openDestStopMenu("");
+        destInput.focus();
       }
-      state.destSearchTimer = setTimeout(() => searchDestinations(q), 260);
     });
 
     $("btn-clear-dest").addEventListener("click", () => {
-      $("dest-search").value = "";
+      destInput.value = "";
       state.activeScheduledId = null;
       clearDestination(true);
-      $("dest-search").focus();
+      openDestStopMenu("");
+      destInput.focus();
     });
 
     $("btn-clear-trip").addEventListener("click", () => {
       state.activeScheduledId = null;
-      $("dest-search").value = "";
-      $("ask-input").value = "";
+      destInput.value = "";
       clearDestination(true);
       renderTripTabs();
     });
 
+    // Leave at time picker + Now reset
     $("depart-time-input").addEventListener("change", (e) => {
       if (e.target.value) {
         state.activeScheduledId = null;
+        state.usingNowTime = false;
         state.departTime = e.target.value;
+        $("btn-time-now").classList.remove("is-active");
+        if (state.returnDrawerOpen && !$("return-time-input").value) {
+          $("return-time-input").value = addMinutesToHHMM(state.departTime, 120);
+        }
         renderTripTabs();
         refreshEta();
       }
     });
+
+    $("btn-time-now").addEventListener("click", () => {
+      state.activeScheduledId = null;
+      state.usingNowTime = true;
+      state.departTime = getCurrentMytHHMM(0);
+      $("depart-time-input").value = state.departTime;
+      $("btn-time-now").classList.add("is-active");
+      renderTripTabs();
+      refreshEta();
+      showToast("Reset to current time (Now)");
+    });
+
+    // Return trip drawer & quick Plan-Return CTA
+    $("btn-toggle-return").addEventListener("click", () => {
+      toggleReturnDrawer(!state.returnDrawerOpen);
+    });
+    $("btn-plan-return").addEventListener("click", () => {
+      toggleReturnDrawer(true);
+      $("return-drawer").scrollIntoView({ behavior: "smooth", block: "nearest" });
+      $("return-time-input").focus();
+    });
+    $("btn-plan-roundtrip").addEventListener("click", submitStructuredRoundTrip);
+
+    // Quick stop chips rendered per active route (T815 vs T789)
+    renderQuickChips();
 
     // Missed-bus rescue modal
     $("btn-missed-bus").addEventListener("click", () => setAltModal(!state.altModalOpen));
@@ -931,6 +956,8 @@
     if (state.activeScheduledId == null) {
       $("hero-route-pill").textContent = code;
     }
+    const chip = $("planner-from-route");
+    if (chip) chip.textContent = code;
   }
 
   // ------------------------------------------------------------------------
@@ -952,12 +979,22 @@
 
       state.stops = stopsData.stops || [];
       state.routeStopsByRoute[state.routeId] = state.stops;
+      if (
+        state.destination &&
+        state.stops.length &&
+        nearestStopInfo(state.destination.lat, state.destination.lon, state.stops).distM > MAX_STATION_RADIUS_M
+      ) {
+        $("dest-stop-input").value = "";
+        clearDestination(false);
+      }
       if (!state.manualBoardingStopId) {
         renderStopAuto(stopsData.stops || [], preferredStopId);
       }
       drawRouteGeometry(shapeData.shapes || []);
       highlightTargetStop();
       await refreshEta();
+      if (state.destMenuOpen) openDestStopMenu($("dest-stop-input")?.value || "");
+      if (state.returnDrawerOpen) populateReturnStopOptions();
     } catch (err) {
       console.error("Error selecting route", err);
       renderErrorState("Unable to load route geometry from Rapid KL GTFS.");
@@ -1033,12 +1070,19 @@
 
   function fetchPlan() {
     const activeLeg = getActiveScheduledLeg();
+    if (state.usingNowTime && !activeLeg) {
+      state.departTime = getCurrentMytHHMM(0);
+      const timeInput = $("depart-time-input");
+      if (timeInput && document.activeElement !== timeInput) {
+        timeInput.value = state.departTime;
+      }
+    }
     const params = new URLSearchParams({
       route_id: state.routeId,
       user_lat: String(state.userLat),
       user_lon: String(state.userLon),
-      // When viewing a scheduled AI leg, request itinerary anchored at its recommended leave time
-      depart_time: activeLeg?.recommended_leave_myt || state.departTime || "now",
+      // Use live "now" when tracking current time, else exact HH:MM target
+      depart_time: activeLeg?.recommended_leave_myt || (state.usingNowTime ? "now" : state.departTime || "now"),
       demo_mode: String(state.demoMode),
       replay_tick: String(state.replayTick),
       simulate_rain: String(state.simulateRain),
@@ -1247,6 +1291,14 @@
       nudgeEl.classList.add("is-hidden");
     }
 
+    // Update planner From bar & Plan-Return CTA
+    renderPlannerSummary();
+    const returnCta = $("btn-plan-return");
+    if (returnCta) {
+      const isViewingReturn = (activeLeg?.leg_label || "").toLowerCase() === "return";
+      returnCta.classList.toggle("is-hidden", !state.destination || isViewingReturn);
+    }
+
     // Update map boarding marker, walk polylines, bell watch button, and last-bus banners
     if (plan) {
       if (plan.boarding_stop) highlightTargetStopFromPlan(plan);
@@ -1323,35 +1375,61 @@
   }
 
   // ------------------------------------------------------------------------
-  // Destination Search & Quick Destinations
+  // Structured Reachable-Stops Picker & Quick Stop Chips
   // ------------------------------------------------------------------------
-  const QUICK_LANDMARKS = [
-    { name: "UM Central", lat: 3.1209, lon: 101.6538 },
-    { name: "Dewan Tunku Canselor (DTC) UM", lat: 3.1219, lon: 101.6572 },
-    { name: "MRT Phileo Damansara", lat: 3.1284, lon: 101.6427 },
-    { name: "Fakulti Sains Komputer UM", lat: 3.1282, lon: 101.6512 },
-    { name: "Perpustakaan UM", lat: 3.1211, lon: 101.6536 },
-    { name: "LRT Universiti", lat: 3.114, lon: 101.6622 },
-    { name: "Centrio Pantai Hillpark", lat: 3.1083, lon: 101.6657 },
-    { name: "Pusat Sukan UM", lat: 3.1247, lon: 101.6519 },
-    { name: "Kolej Kediaman 1 / 4 / 5 / 10 UM", lat: 3.1252, lon: 101.6566 },
-    { name: "Eastin Hotel", lat: 3.1283, lon: 101.6429 },
-    { name: "MAHSA University", lat: 3.117, lon: 101.6498 },
-    { name: "Tiara Damansara", lat: 3.1275, lon: 101.639 },
+  const STOP_ALIAS_HINTS = [
+    { match: "PERPUSTAKAAN UM", alias: "UM Central · Library" },
+    { match: "SAINS KOMPUTER", alias: "FSKTM / FCSIT" },
+    { match: "DEWAN TUNKU CANSELOR", alias: "DTC UM" },
+    { match: "PHILEO DAMANSARA", alias: "MRT Phileo · Eastin" },
+    { match: "LRT UNIVERSITI", alias: "KL Gateway · LRT" },
+    { match: "PANTAI HILLPARK", alias: "Centrio Pantai Hillpark" },
+    { match: "KOLEJ KEDIAMAN PERTAMA", alias: "KK1" },
+    { match: "KOLEJ KEDIAMAN KEEMPAT", alias: "KK4" },
+    { match: "KOLEJ KEDIAMAN KELIMA", alias: "KK5 · KK8 · KK12" },
+    { match: "KOLEJ KEDIAMAN KESEPULUH", alias: "KK10 · KK13" },
+    { match: "PUSAT SUKAN", alias: "Varsity Lake · Sports" },
+    { match: "ASASI SAINS", alias: "PASUM" },
+    { match: "KEJURUTERAAN", alias: "Engineering (FK)" },
   ];
 
   const ROUTE_QUICK_CHIPS = {
     "30000016": [
-      { label: "Perpustakaan UM", prompt: "Perpustakaan UM" },
-      { label: "MRT Phileo", prompt: "MRT Phileo Damansara" },
-      { label: "FSKTM", prompt: "FSKTM" },
+      { label: "Perpustakaan UM", match: "PERPUSTAKAAN UM" },
+      { label: "MRT Phileo", match: "PHILEO DAMANSARA" },
+      { label: "FSKTM", match: "SAINS KOMPUTER" },
+      { label: "DTC", match: "DEWAN TUNKU CANSELOR" },
     ],
     T7890: [
-      { label: "LRT Universiti", prompt: "LRT Universiti" },
-      { label: "Perpustakaan UM", prompt: "Perpustakaan UM" },
-      { label: "Pantai Hillpark", prompt: "Pantai Hillpark" },
+      { label: "LRT Universiti", match: "LRT UNIVERSITI" },
+      { label: "Perpustakaan UM", match: "PERPUSTAKAAN UM" },
+      { label: "Pantai Hillpark", match: "PANTAI HILLPARK" },
+      { label: "DTC", match: "DEWAN TUNKU CANSELOR" },
     ],
   };
+
+  function getCurrentMytHHMM(offsetMinutes = 0) {
+    const nowMs = Date.now() + offsetMinutes * 60000;
+    const now = new Date(nowMs);
+    const myt = new Date(now.getTime() + (8 * 60 + now.getTimezoneOffset()) * 60000);
+    return `${String(myt.getHours()).padStart(2, "0")}:${String(myt.getMinutes()).padStart(2, "0")}`;
+  }
+
+  function addMinutesToHHMM(hhmm, deltaMin) {
+    if (!hhmm || !hhmm.includes(":")) return getCurrentMytHHMM(deltaMin);
+    const [h, m] = hhmm.split(":").map(Number);
+    if (!Number.isFinite(h) || !Number.isFinite(m)) return getCurrentMytHHMM(deltaMin);
+    const total = (((h * 60 + m + deltaMin) % 1440) + 1440) % 1440;
+    return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+  }
+
+  function getStopAliasHint(stopName) {
+    const upper = (stopName || "").toUpperCase();
+    for (const row of STOP_ALIAS_HINTS) {
+      if (upper.includes(row.match)) return row.alias;
+    }
+    return "";
+  }
 
   function renderQuickChips() {
     const box = $("quick-chips");
@@ -1363,7 +1441,7 @@
       btn.type = "button";
       btn.className = "quick-chip";
       btn.textContent = c.label;
-      btn.addEventListener("click", () => applyQuickDestination(c.prompt));
+      btn.addEventListener("click", () => applyQuickDestination(c.match, c.label));
       box.appendChild(btn);
     });
   }
@@ -1400,128 +1478,252 @@
     );
   }
 
-  function applyQuickDestination(query) {
-    const qLower = query.toLowerCase();
-    const match =
-      QUICK_LANDMARKS.find(
-        (l) =>
-          l.name.toLowerCase().includes(qLower) ||
-          (qLower === "fsktm" && l.name.toLowerCase().includes("sains komputer"))
-      ) || QUICK_LANDMARKS[0];
-    state.activeScheduledId = null;
-    // Reset departure time to current MYT when tapping a quick chip
-    const now = new Date();
-    const mytNow = new Date(now.getTime() + (8 * 60 + now.getTimezoneOffset()) * 60000);
-    state.departTime = `${String(mytNow.getHours()).padStart(2, "0")}:${String(mytNow.getMinutes()).padStart(2, "0")}`;
-    $("depart-time-input").value = state.departTime;
-    renderTripTabs();
-    if (chooseDestination({ type: "place", name: match.name, lat: match.lat, lon: match.lon }, match.name)) {
-      showToast(`Routing to ${match.name}`);
+  function getReachableStopsForRoute(routeId, fromLat, fromLon, preferredBoardStopId = null) {
+    const allStops =
+      (state.routeStopsByRoute[routeId] && state.routeStopsByRoute[routeId].length
+        ? state.routeStopsByRoute[routeId]
+        : null) || (routeId === state.routeId ? state.stops : []);
+    const routeCode = routeShortNameFor(routeId);
+    if (!allStops.length) {
+      return { routeId, routeCode, boardStop: null, boardWalkDistM: Infinity, stops: [] };
     }
-  }
 
-  async function searchDestinations(q) {
-    const qLower = q.toLowerCase();
-    const localMatches = state.stops
-      .filter((s) => s.stop_name.toLowerCase().includes(qLower))
-      .slice(0, 4)
-      .map((s) => ({
-        type: "stop",
-        stop_id: s.stop_id,
-        name: s.stop_name,
-        sub: "Route stop",
-        lat: s.lat,
-        lon: s.lon,
-      }));
+    let boardStop = preferredBoardStopId
+      ? allStops.find((s) => s.stop_id === preferredBoardStopId) || null
+      : null;
+    let boardWalkDistM = Infinity;
+    if (boardStop) {
+      boardWalkDistM = distanceMeters(fromLat, fromLon, boardStop.lat, boardStop.lon);
+    } else {
+      const nearest = nearestStopInfo(fromLat, fromLon, allStops);
+      boardStop = nearest.stop || allStops[0];
+      boardWalkDistM = nearest.distM;
+    }
 
-    const landmarkMatches = QUICK_LANDMARKS.filter((l) =>
-      l.name.toLowerCase().includes(qLower)
-    )
-      .slice(0, 2)
-      .map((l) => ({
-        type: "place",
-        name: l.name,
-        sub: "Popular landmark",
-        lat: l.lat,
-        lon: l.lon,
-      }));
+    const shapeStops = allStops
+      .filter((s) => s.shape_id === boardStop.shape_id)
+      .sort((a, b) => a.stop_sequence - b.stop_sequence);
+    const totalShapeDist = shapeStops.length
+      ? Math.max(shapeStops[shapeStops.length - 1].dist_along_shape_m || 0, 1)
+      : 1;
+    const boardIdx = shapeStops.findIndex(
+      (s) => s.stop_id === boardStop.stop_id && s.stop_sequence === boardStop.stop_sequence
+    );
 
-    let geoMatches = [];
-    try {
-      const res = await fetch(`/api/geocode?q=${encodeURIComponent(q)}&limit=5`);
-      if (res.ok) {
-        const data = await res.json();
-        geoMatches = (data.results || []).map((g) => ({
-          type: "place",
-          name: g.name,
-          sub: "KL place (OSM)",
-          lat: g.lat,
-          lon: g.lon,
-        }));
+    const bestByStopId = new Map();
+    shapeStops.forEach((s, idx) => {
+      if (s.stop_id === boardStop.stop_id) return;
+      const isForward = s.stop_sequence > boardStop.stop_sequence;
+      const distM = isForward
+        ? Math.max(0, (s.dist_along_shape_m || 0) - (boardStop.dist_along_shape_m || 0))
+        : Math.max(0, totalShapeDist - (boardStop.dist_along_shape_m || 0)) +
+          Math.max(0, s.dist_along_shape_m || 0);
+      const stopsAway = isForward
+        ? Math.max(1, idx - boardIdx)
+        : Math.max(1, shapeStops.length - boardIdx + idx);
+      const existing = bestByStopId.get(s.stop_id);
+      if (!existing || distM < existing.distM) {
+        const estRideMin = Math.max(1, Math.round(distM / 300.0 + stopsAway * 0.35));
+        bestByStopId.set(s.stop_id, {
+          stop_id: s.stop_id,
+          stop_name: s.stop_name,
+          lat: s.lat,
+          lon: s.lon,
+          routeId,
+          routeCode,
+          boardStopId: boardStop.stop_id,
+          distM,
+          stopsAway,
+          estRideMin,
+          isWrap: !isForward,
+          aliasHint: getStopAliasHint(s.stop_name),
+        });
       }
-    } catch (err) {
-      console.error("Geocode error", err);
-    }
+    });
 
-    const seen = new Set();
-    const results = [...localMatches, ...landmarkMatches, ...geoMatches]
-      .filter((r) => {
-        const key = `${r.name}|${r.lat}`;
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      })
-      .map((r) => {
-        const info = nearestStopInfo(r.lat, r.lon, state.stops);
-        const distM = Number.isFinite(info.distM) ? Math.round(info.distM) : null;
-        const outOfRange = distM != null && distM > MAX_STATION_RADIUS_M;
-        let sub = r.sub;
-        if (distM != null && info.stop) {
-          sub = outOfRange
-            ? `${distM}m from ${info.stop.stop_name} · Outside 350m limit`
-            : `${distM}m from ${info.stop.stop_name}`;
-        }
-        return { ...r, sub, nearestDistM: distM, outOfRange };
-      })
-      .sort((a, b) => Number(Boolean(a.outOfRange)) - Number(Boolean(b.outOfRange)))
-      .slice(0, 7);
-
-    renderDestResults(results, q);
+    const ordered = Array.from(bestByStopId.values()).sort((a, b) => a.distM - b.distM);
+    return { routeId, routeCode, boardStop, boardWalkDistM, stops: ordered };
   }
 
-  function renderDestResults(results, q) {
-    const box = $("dest-results");
-    const currentQ = ($("dest-search").value || "").trim();
-    if (currentQ !== q) return;
-    if (!results.length) {
-      hideDestResults();
+  function renderPlannerSummary() {
+    const fromEl = $("planner-from-name");
+    const routeChip = $("planner-from-route");
+    if (!fromEl || !routeChip) return;
+
+    const code = routeShortNameFor(state.routeId);
+    routeChip.textContent = code;
+    const activeLeg = getActiveScheduledLeg();
+    const boardName =
+      activeLeg?.boarding_stop_name ||
+      state.lastPlanResponse?.boarding_stop?.stop_name ||
+      state.stops.find((s) => s.stop_id === state.stopId)?.stop_name ||
+      "Detecting nearest stop…";
+    fromEl.textContent = boardName;
+  }
+
+  function buildReachableGroups(filterText = "") {
+    const q = filterText.trim().toLowerCase();
+    const primary = getReachableStopsForRoute(
+      state.routeId,
+      state.userLat,
+      state.userLon,
+      state.manualBoardingStopId || state.stopId
+    );
+    const matchesQuery = (item) =>
+      !q ||
+      item.stop_name.toLowerCase().includes(q) ||
+      item.aliasHint.toLowerCase().includes(q) ||
+      item.routeCode.toLowerCase().includes(q);
+
+    const primaryStops = primary.stops.filter(matchesQuery);
+    const primaryIds = new Set(primary.stops.map((s) => s.stop_id));
+    const groups = [
+      {
+        title: `Reachable on ${primary.routeCode} (from ${primary.boardStop?.stop_name || "nearest stop"})`,
+        routeId: primary.routeId,
+        stops: primaryStops,
+      },
+    ];
+
+    for (const rid of ALLOWED_ROUTE_IDS) {
+      if (rid === state.routeId) continue;
+      const other = getReachableStopsForRoute(rid, state.userLat, state.userLon, null);
+      if (other.boardWalkDistM <= MAX_STATION_RADIUS_M && other.stops.length) {
+        const extraStops = other.stops
+          .filter((s) => !primaryIds.has(s.stop_id))
+          .filter(matchesQuery);
+        if (extraStops.length) {
+          groups.push({
+            title: `Also reachable via ${other.routeCode} (walk ${Math.round(other.boardWalkDistM)}m to ${other.boardStop?.stop_name || "stop"})`,
+            routeId: rid,
+            stops: extraStops,
+          });
+        }
+      }
+    }
+
+    return groups;
+  }
+
+  function openDestStopMenu(filterText = "") {
+    const box = $("dest-stop-menu");
+    const input = $("dest-stop-input");
+    if (!box || !input) return;
+
+    const groups = buildReachableGroups(filterText);
+    box.innerHTML = "";
+    let totalRendered = 0;
+
+    groups.forEach((g) => {
+      if (!g.stops.length) return;
+      const head = document.createElement("div");
+      head.className = "dest-group-header";
+      head.textContent = g.title;
+      box.appendChild(head);
+
+      g.stops.forEach((s) => {
+        totalRendered += 1;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.role = "option";
+        const isSelected =
+          state.destination?.stop_id === s.stop_id && g.routeId === state.routeId;
+        btn.className = `dest-stop-item ${isSelected ? "is-selected" : ""}`;
+        const subText = s.aliasHint ? `${s.aliasHint}` : `Route ${s.routeCode} stop`;
+        btn.innerHTML = `
+          <span class="dest-stop-left">
+            <span class="dest-name">${escapeHtml(s.stop_name)}</span>
+            <span class="dest-sub">${escapeHtml(subText)}</span>
+          </span>
+          <span class="dest-stop-meta">
+            ${g.routeId !== state.routeId ? `<span class="dest-stop-route-pill">${escapeHtml(s.routeCode)}</span>` : ""}
+            <span>${s.stopsAway} stop${s.stopsAway === 1 ? "" : "s"} · ~${s.estRideMin}m</span>
+          </span>
+        `;
+        btn.addEventListener("click", () => selectReachableStopItem(s));
+        box.appendChild(btn);
+      });
+    });
+
+    if (!totalRendered) {
+      const empty = document.createElement("div");
+      empty.className = "dest-empty-note";
+      empty.textContent = filterText
+        ? `No reachable stops matching "${filterText}"`
+        : "Loading reachable stops…";
+      box.appendChild(empty);
+    }
+
+    state.destMenuOpen = true;
+    box.classList.remove("is-hidden");
+    input.setAttribute("aria-expanded", "true");
+  }
+
+  function closeDestStopMenu() {
+    const box = $("dest-stop-menu");
+    const input = $("dest-stop-input");
+    state.destMenuOpen = false;
+    if (box) box.classList.add("is-hidden");
+    if (input) input.setAttribute("aria-expanded", "false");
+  }
+
+  async function selectReachableStopItem(item) {
+    closeDestStopMenu();
+    state.activeScheduledId = null;
+    renderTripTabs();
+
+    if (item.routeId && item.routeId !== state.routeId) {
+      state.manualBoardingStopId = null;
+      $("btn-reset-stop").classList.add("is-hidden");
+      state.hasFitBoundsForRoute = null;
+      state.routeId = item.routeId;
+      await selectRoute(item.routeId, item.boardStopId || null);
+      showToast(`Switched to Route ${item.routeCode} → ${item.stop_name}`);
+    }
+
+    chooseDestination(
+      {
+        type: "stop",
+        stop_id: item.stop_id,
+        name: item.stop_name,
+        lat: item.lat,
+        lon: item.lon,
+      },
+      item.stop_name
+    );
+  }
+
+  function applyQuickDestination(stopMatch, label) {
+    const info = getReachableStopsForRoute(
+      state.routeId,
+      state.userLat,
+      state.userLon,
+      state.manualBoardingStopId || state.stopId
+    );
+    const upper = (stopMatch || "").toUpperCase();
+    const target =
+      info.stops.find((s) => s.stop_name.toUpperCase().includes(upper)) ||
+      (state.stops.find((s) => s.stop_name.toUpperCase().includes(upper)) || null);
+    if (!target) {
+      showToast(`${label} is not reachable on this route`, "warn");
       return;
     }
-    box.innerHTML = "";
-    results.forEach((r) => {
-      const item = document.createElement("button");
-      item.type = "button";
-      item.className = `dest-result-item is-${r.type} ${r.outOfRange ? "is-out-of-range" : ""}`;
-      item.innerHTML = `
-        <span class="dest-name">${escapeHtml(r.name)}</span>
-        <span class="dest-sub">${escapeHtml(r.sub)}</span>
-      `;
-      item.addEventListener("click", () => {
-        if (r.outOfRange) {
-          chooseDestination(r, q);
-          return;
-        }
-        state.activeScheduledId = null;
-        renderTripTabs();
-        chooseDestination(r, q);
-      });
-      box.appendChild(item);
-    });
-    box.classList.remove("is-hidden");
-  }
-
-  function hideDestResults() {
-    $("dest-results").classList.add("is-hidden");
+    state.activeScheduledId = null;
+    renderTripTabs();
+    if (
+      chooseDestination(
+        {
+          type: "stop",
+          stop_id: target.stop_id,
+          name: target.stop_name,
+          lat: target.lat,
+          lon: target.lon,
+        },
+        target.stop_name
+      )
+    ) {
+      showToast(`Routing to ${target.stop_name}`);
+    }
   }
 
   function chooseDestination(r, sourceQuery) {
@@ -1549,9 +1751,10 @@
     state.destination = { ...r, sourceInput: sourceQuery };
     state.bellTriggered = false;
     dismissBell();
-    $("dest-search").value = r.name;
+    $("dest-stop-input").value = r.name;
     $("btn-clear-dest").classList.remove("is-hidden");
-    hideDestResults();
+    closeDestStopMenu();
+    if (state.returnDrawerOpen) populateReturnStopOptions();
     drawDestinationMarker();
     refreshEta();
     return true;
@@ -1560,6 +1763,7 @@
   function clearDestination(refocus) {
     state.destination = null;
     $("btn-clear-dest").classList.add("is-hidden");
+    $("btn-plan-return")?.classList.add("is-hidden");
     if (destMarker) {
       map.removeLayer(destMarker);
       destMarker = null;
@@ -2663,29 +2867,101 @@
   }
 
   // ------------------------------------------------------------------------
-  // Unified AI Commute Scheduler (Single-Card Leg Switcher)
+  // Structured Outbound + Return Trip Scheduler (Single-Card Leg Switcher)
   // ------------------------------------------------------------------------
-  async function submitAskPrompt() {
-    const prompt = $("ask-input").value.trim();
-    if (prompt.length < 3) {
-      showToast('Try something like "Perpustakaan UM 5:30pm"', "warn");
+  function toggleReturnDrawer(open) {
+    state.returnDrawerOpen = Boolean(open);
+    $("return-drawer")?.classList.toggle("is-hidden", !state.returnDrawerOpen);
+    const btn = $("btn-toggle-return");
+    if (btn) {
+      btn.classList.toggle("is-active", state.returnDrawerOpen);
+      btn.setAttribute("aria-expanded", String(state.returnDrawerOpen));
+    }
+    if (state.returnDrawerOpen) {
+      populateReturnStopOptions();
+      const rtInput = $("return-time-input");
+      if (rtInput && !rtInput.value) {
+        const base = state.usingNowTime ? getCurrentMytHHMM(0) : state.departTime || getCurrentMytHHMM(0);
+        rtInput.value = addMinutesToHHMM(base, 120);
+      }
+    }
+  }
+
+  function populateReturnStopOptions() {
+    const sel = $("return-stop-select");
+    if (!sel) return;
+    const boardStopId = state.lastPlanResponse?.boarding_stop?.stop_id || state.stopId;
+    const fromLat = state.destination?.lat ?? state.userLat;
+    const fromLon = state.destination?.lon ?? state.userLon;
+    const info = getReachableStopsForRoute(
+      state.routeId,
+      fromLat,
+      fromLon,
+      state.destination?.stop_id || null
+    );
+
+    const options = [];
+    const seen = new Set();
+    const boardStop = state.stops.find((s) => s.stop_id === boardStopId);
+    if (boardStop) {
+      seen.add(boardStop.stop_id);
+      options.push({
+        stop_id: boardStop.stop_id,
+        label: `${boardStop.stop_name} (Start stop)`,
+      });
+    }
+    info.stops.forEach((s) => {
+      if (seen.has(s.stop_id)) return;
+      seen.add(s.stop_id);
+      options.push({
+        stop_id: s.stop_id,
+        label: `${s.stop_name} (~${s.estRideMin} min)`,
+      });
+    });
+
+    sel.innerHTML = "";
+    options.forEach((o) => {
+      const opt = document.createElement("option");
+      opt.value = o.stop_id;
+      opt.textContent = o.label;
+      sel.appendChild(opt);
+    });
+    if (boardStop) sel.value = boardStop.stop_id;
+  }
+
+  async function submitStructuredRoundTrip() {
+    const destStopId =
+      state.destination?.stop_id || state.lastPlanResponse?.alighting_stop?.stop_id || null;
+    if (!state.destination || !destStopId) {
+      showToast("Pick a destination stop first", "warn");
+      openDestStopMenu("");
+      $("dest-stop-input")?.focus();
       return;
     }
-    const btn = $("btn-ask-plan");
-    const label = $("ask-btn-label");
+
+    const retStopId = $("return-stop-select")?.value || state.stopId;
+    const retTime = $("return-time-input")?.value || addMinutesToHHMM(getCurrentMytHHMM(0), 120);
+    const outTime = state.usingNowTime ? "now" : state.departTime || "now";
+
+    const btn = $("btn-plan-roundtrip");
     btn.disabled = true;
-    label.textContent = "…";
+    btn.textContent = "Planning…";
     try {
-      const res = await fetch("/api/schedule/parse-and-plan", {
+      const res = await fetch("/api/schedule/plan-trip", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          prompt,
           route_id: state.routeId,
           user_lat: state.userLat,
           user_lon: state.userLon,
-          save: true,
+          dest_stop_id: destStopId,
+          depart_time: outTime,
+          return_trip: true,
+          return_dest_stop_id: retStopId,
+          return_depart_time: retTime,
+          return_route_id: state.routeId,
           simulate_rain: state.simulateRain,
+          save: true,
         }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -2693,29 +2969,30 @@
       const validLegs = (data.legs || []).filter((l) => !l.error);
 
       if (!validLegs.length) {
-        const firstErr = (data.legs || [])[0]?.error || "Could not understand that trip";
+        const firstErr = (data.legs || [])[0]?.error || "Could not plan round trip";
         showToast(firstErr, "warn");
         return;
       }
 
       await loadSchedule();
-      // Select the newly created first leg via saved_ids returned by /api/schedule/parse-and-plan
-      const newId = (data.saved_ids || [])[0];
-      const newestLeg =
-        (newId != null ? state.scheduledLegs.find((x) => x.id === newId) : null) ||
-        state.scheduledLegs[state.scheduledLegs.length - 1];
-
-      if (newestLeg) {
-        await activateScheduledLeg(newestLeg.id);
-        showToast(`Planned: Leave by ${newestLeg.recommended_leave_myt} for ${newestLeg.dest_name}`);
+      const firstId = (data.saved_ids || [])[0];
+      if (firstId != null) {
+        await activateScheduledLeg(firstId);
+      }
+      toggleReturnDrawer(false);
+      const retLeg = (data.legs || []).find((l) => l.leg_label === "Return");
+      if (retLeg?.error) {
+        showToast(`Outbound planned, but return warning: ${retLeg.error}`, "warn");
+      } else {
+        showToast("Planned outbound & return trip — switch tabs below");
       }
       sheetController?.snapToHalf();
     } catch (err) {
-      console.error("ask plan error", err);
-      showToast("Could not plan trip right now", "warn");
+      console.error("round trip error", err);
+      showToast("Could not plan round trip right now", "warn");
     } finally {
       btn.disabled = false;
-      label.textContent = "Go";
+      btn.textContent = "Plan round trip";
     }
   }
 
@@ -2803,17 +3080,20 @@
     }
 
     state.destination = {
-      type: "place",
+      type: t.dest_stop_id ? "stop" : "place",
+      stop_id: t.dest_stop_id || undefined,
       name: t.dest_name,
       lat: t.dest_lat,
       lon: t.dest_lon,
       sourceInput: t.dest_name || "",
     };
-    $("dest-search").value = t.dest_name || "";
+    $("dest-stop-input").value = t.dest_name || "";
     $("btn-clear-dest").classList.remove("is-hidden");
     if (t.recommended_leave_myt) {
+      state.usingNowTime = false;
       state.departTime = t.recommended_leave_myt;
       $("depart-time-input").value = t.recommended_leave_myt;
+      $("btn-time-now").classList.remove("is-active");
     }
 
     drawDestinationMarker();

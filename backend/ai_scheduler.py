@@ -443,13 +443,25 @@ class AIScheduler:
         min_target_ts: int = 0,
     ) -> dict[str, Any]:
         """Compute the real plan for one leg: boarding stop, bus, leave time, gap."""
-        # Resolve destination via route stops / aliases / geocode
+        # Resolve destination directly via stop_id when selected from picker, else via name/geocode
         route_stops = [
             {"stop_id": s.stop_id, "stop_name": s.stop_name, "lat": s.lat, "lon": s.lon}
             for shid in self.gtfs.route_shapes.get(route_id, [])
             for s in self.gtfs.shape_stops.get(shid, [])
         ]
-        dest = resolve_place(leg.get("destination_query") or "", route_stops, self.planner)
+        dest_stop_id = leg.get("destination_stop_id")
+        dest = None
+        if dest_stop_id:
+            stop_obj = self.gtfs.stops.get(dest_stop_id)
+            if stop_obj:
+                dest = {
+                    "lat": stop_obj["lat"],
+                    "lon": stop_obj["lon"],
+                    "name": stop_obj["stop_name"],
+                    "stop_id": stop_obj["stop_id"],
+                }
+        if dest is None:
+            dest = resolve_place(leg.get("destination_query") or "", route_stops, self.planner)
         if dest is None:
             return {"error": f"Could not resolve destination: {leg.get('destination_query')!r}"}
 

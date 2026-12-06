@@ -187,6 +187,20 @@ class ScheduleParseRequest(BaseModel):
     simulate_rain: bool = False
 
 
+class StructuredTripRequest(BaseModel):
+    route_id: str = Field(default="30000016", max_length=32)
+    user_lat: float = Field(ge=-90, le=90)
+    user_lon: float = Field(ge=-180, le=180)
+    dest_stop_id: str = Field(min_length=1, max_length=64)
+    depart_time: str | None = Field(default=None, max_length=8)
+    return_trip: bool = False
+    return_dest_stop_id: str | None = Field(default=None, max_length=64)
+    return_depart_time: str | None = Field(default=None, max_length=8)
+    return_route_id: str | None = Field(default=None, max_length=32)
+    simulate_rain: bool = False
+    save: bool = True
+
+
 @app.get("/api/health")
 def api_health() -> dict[str, Any]:
     active_counts = rt_client.get_active_route_counts()
@@ -502,6 +516,142 @@ def _resolve_route_id(route_id: str, route_hint: str | None) -> str:
     return route_id
 
 
+def _save_planned_leg(
+    prompt_label: str,
+    leg_route: str,
+    origin: dict[str, Any],
+    result: dict[str, Any],
+) -> int:
+    """Persist a planned commute leg in SQLite and return its record ID."""
+    record = db.save_scheduled_trip(
+        {
+            "prompt": prompt_label,
+            "route_id": leg_route,
+            "route_short_name": result["route_short_name"],
+            "leg_label": result["leg_label"],
+            "origin_lat": origin["lat"],
+            "origin_lon": origin["lon"],
+            "origin_name": origin.get("name"),
+            "dest_lat": result["destination"]["lat"],
+            "dest_lon": result["destination"]["lon"],
+            "dest_name": result["destination"]["name"],
+            "boarding_stop_id": result["boarding_stop_id"],
+            "boarding_stop_name": result["boarding_stop_name"],
+            "alighting_stop_name": result["alighting_stop_name"],
+            "target_time_myt": result["target_time_myt"],
+            "time_type": result["time_type"],
+            "recommended_leave_ts": result["recommended_leave_ts"],
+            "recommended_leave_myt": result["recommended_leave_myt"],
+            "bus_departure_ts": result["bus_departure_ts"],
+            "bus_departure_myt": result["bus_departure_myt"],
+            "next_bus_myt": result["next_bus_myt"],
+            "gap_to_next_min": result["gap_to_next_min"],
+            "gap_warning": result["gap_warning"],
+            "match_type": result["match_type"],
+        }
+    )
+    return int(record["id"])
+
+
+@app.post("/api/schedule/plan-trip")
+def api_schedule_plan_trip(payload: StructuredTripRequest) -> dict[str, Any]:
+    """Plan a structured stop-to-stop Leave-at trip with optional Return leg."""
+    if payload.route_id not in gtfs_store.routes:
+        raise HTTPException(status_code=404, detail=f"Unknown route_id: {payload.route_id}")
+    dest_stop = gtfs_store.stops.get(payload.dest_stop_id)
+    if not dest_stop:
+        raise HTTPException(status_code=404, detail=f"Unknown dest_stop_id: {payload.dest_stop_id}")
+
+    now_ts = int(_time.time())
+    outbound_time = (
+        None
+        if not payload.depart_time or payload.depart_time.strip().lower() == "now"
+        else payload.depart_time.strip()
+    )
+    origin = {"lat": payload.user_lat, "lon": payload.user_lon, "name": "Your location"}
+    outbound_leg = {
+        "label": "Outbound",
+        "destination_stop_id": payload.dest_stop_id,
+        "destination_query": dest_stop["stop_name"],
+        "target_time": outbound_time,
+        "time_type": "depart_around",
+        "route_hint": None,
+    }
+    out_res = ai_scheduler.plan_leg(
+        payload.route_id,
+        outbound_leg,
+        origin,
+        now_ts=now_ts,
+        simulate_rain=payload.simulate_rain,
+    )
+    if "error" in out_res:
+        return {"legs": [{"leg_label": "Outbound", "error": out_res["error"]}], "saved_ids": []}
+
+    route_info = gtfs_store.routes.get(payload.route_id, {})
+    out_res["route_id"] = payload.route_id
+    out_res["route_short_name"] = route_info.get("route_short_name", payload.route_id)
+    out_res["alighting_stop_name"] = out_res.get("alighting_stop_name") or dest_stop["stop_name"]
+
+    planned: list[dict[str, Any]] = [out_res]
+    saved_ids: list[int] = []
+    prompt_label = f"{out_res['boarding_stop_name']} -> {dest_stop['stop_name']}"
+    if payload.save:
+        saved_ids.append(_save_planned_leg(prompt_label, payload.route_id, origin, out_res))
+
+    if payload.return_trip:
+        ret_route = payload.return_route_id or payload.route_id
+        if ret_route not in gtfs_store.routes:
+            raise HTTPException(status_code=404, detail=f"Unknown return_route_id: {ret_route}")
+        ret_dest_id = payload.return_dest_stop_id or out_res["boarding_stop_id"]
+        ret_dest_stop = gtfs_store.stops.get(ret_dest_id)
+        if not ret_dest_stop:
+            raise HTTPException(status_code=404, detail=f"Unknown return_dest_stop_id: {ret_dest_id}")
+
+        ret_time = (
+            None
+            if not payload.return_depart_time or payload.return_depart_time.strip().lower() == "now"
+            else payload.return_depart_time.strip()
+        )
+        ret_origin = {
+            "lat": dest_stop["lat"],
+            "lon": dest_stop["lon"],
+            "name": dest_stop["stop_name"],
+        }
+        ret_leg = {
+            "label": "Return",
+            "destination_stop_id": ret_dest_id,
+            "destination_query": ret_dest_stop["stop_name"],
+            "target_time": ret_time,
+            "time_type": "depart_around",
+            "route_hint": None,
+        }
+        min_floor = out_res.get("bus_departure_ts") or now_ts
+        ret_res = ai_scheduler.plan_leg(
+            ret_route,
+            ret_leg,
+            ret_origin,
+            now_ts=now_ts,
+            simulate_rain=payload.simulate_rain,
+            min_target_ts=min_floor,
+        )
+        if "error" in ret_res:
+            planned.append({"leg_label": "Return", "error": ret_res["error"]})
+        else:
+            ret_route_info = gtfs_store.routes.get(ret_route, {})
+            ret_res["route_id"] = ret_route
+            ret_res["route_short_name"] = ret_route_info.get("route_short_name", ret_route)
+            ret_res["alighting_stop_name"] = (
+                ret_res.get("alighting_stop_name") or ret_dest_stop["stop_name"]
+            )
+            planned.append(ret_res)
+            if payload.save:
+                saved_ids.append(
+                    _save_planned_leg(prompt_label, ret_route, ret_origin, ret_res)
+                )
+
+    return {"legs": planned, "saved_ids": saved_ids}
+
+
 @app.post("/api/schedule/parse-and-plan")
 def api_schedule_parse_and_plan(payload: ScheduleParseRequest) -> dict[str, Any]:
     """Parse EN/BM/Manglish prompt → legs, plan each dynamically, optionally save."""
@@ -547,34 +697,7 @@ def api_schedule_parse_and_plan(payload: ScheduleParseRequest) -> dict[str, Any]
         planned.append(result)
 
         if payload.save:
-            record = db.save_scheduled_trip(
-                {
-                    "prompt": payload.prompt,
-                    "route_id": leg_route,
-                    "route_short_name": result["route_short_name"],
-                    "leg_label": result["leg_label"],
-                    "origin_lat": origin["lat"],
-                    "origin_lon": origin["lon"],
-                    "origin_name": origin.get("name"),
-                    "dest_lat": result["destination"]["lat"],
-                    "dest_lon": result["destination"]["lon"],
-                    "dest_name": result["destination"]["name"],
-                    "boarding_stop_id": result["boarding_stop_id"],
-                    "boarding_stop_name": result["boarding_stop_name"],
-                    "alighting_stop_name": result["alighting_stop_name"],
-                    "target_time_myt": result["target_time_myt"],
-                    "time_type": result["time_type"],
-                    "recommended_leave_ts": result["recommended_leave_ts"],
-                    "recommended_leave_myt": result["recommended_leave_myt"],
-                    "bus_departure_ts": result["bus_departure_ts"],
-                    "bus_departure_myt": result["bus_departure_myt"],
-                    "next_bus_myt": result["next_bus_myt"],
-                    "gap_to_next_min": result["gap_to_next_min"],
-                    "gap_warning": result["gap_warning"],
-                    "match_type": result["match_type"],
-                }
-            )
-            saved_ids.append(record["id"])
+            saved_ids.append(_save_planned_leg(payload.prompt, leg_route, origin, result))
 
         # chain: next leg's origin = this leg's resolved destination
         origin = {
