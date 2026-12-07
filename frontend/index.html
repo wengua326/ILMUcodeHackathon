@@ -34,7 +34,7 @@
     crossorigin=""
   />
 
-  <link rel="stylesheet" href="/static/styles.css?v=24" />
+  <link rel="stylesheet" href="/static/styles.css?v=25" />
 </head>
 <body>
   <div id="app-viewport" class="app-viewport">
@@ -269,7 +269,7 @@
                 <path d="M12 7v5l3 2" />
               </svg>
               <span class="planner-time-label">Leave at</span>
-              <input id="depart-time-input" type="time" aria-label="Leave at time (MYT)" />
+              <input id="depart-time-input" type="text" inputmode="numeric" maxlength="5" placeholder="HH:MM" autocomplete="off" aria-label="Leave at time (24h MYT)" />
             </label>
             <button id="btn-time-now" class="time-now-btn is-active" type="button" title="Use current time">
               Now
@@ -295,7 +295,7 @@
               </label>
               <label class="field-group field-return-time" for="return-time-input">
                 <span class="field-label">Return at</span>
-                <input id="return-time-input" type="time" aria-label="Return leave time (MYT)" />
+                <input id="return-time-input" type="text" inputmode="numeric" maxlength="5" placeholder="HH:MM" autocomplete="off" aria-label="Return leave time (24h MYT)" />
               </label>
             </div>
             <button id="btn-plan-roundtrip" class="roundtrip-submit-btn" type="button">
@@ -688,6 +688,6 @@
     integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
     crossorigin=""
   ></script>
-  <script src="/static/app.js?v=24"></script>
+  <script src="/static/app.js?v=25"></script>
 </body>
 </html>

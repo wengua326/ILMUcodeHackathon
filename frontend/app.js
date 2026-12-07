@@ -324,18 +324,106 @@
       renderTripTabs();
     });
 
-    // Leave at time picker + Now reset
-    $("depart-time-input").addEventListener("change", (e) => {
-      if (e.target.value) {
-        state.activeScheduledId = null;
-        state.usingNowTime = false;
-        state.departTime = e.target.value;
-        $("btn-time-now").classList.remove("is-active");
-        if (state.returnDrawerOpen && !$("return-time-input").value) {
-          $("return-time-input").value = addMinutesToHHMM(state.departTime, 120);
+    // Direct-typing 24h Leave at & Return at inputs (no native scroll-wheel popup)
+    const parseTypedTimeHHMM = (raw) => {
+      const s = String(raw || "").trim().replace(".", ":");
+      if (!s) return null;
+      let h = -1;
+      let m = -1;
+      if (s.includes(":")) {
+        const parts = s.split(":");
+        if (parts.length !== 2 || !/^\d{1,2}$/.test(parts[0]) || !/^\d{1,2}$/.test(parts[1])) {
+          return null;
         }
-        renderTripTabs();
-        refreshEta();
+        h = Number(parts[0]);
+        m = Number(parts[1]);
+      } else if (/^\d{1,4}$/.test(s)) {
+        if (s.length <= 2) {
+          h = Number(s);
+          m = 0;
+        } else if (s.length === 3) {
+          h = Number(s.slice(0, 1));
+          m = Number(s.slice(1));
+        } else {
+          h = Number(s.slice(0, 2));
+          m = Number(s.slice(2));
+        }
+      } else {
+        return null;
+      }
+      if (!Number.isInteger(h) || !Number.isInteger(m) || h < 0 || h > 23 || m < 0 || m > 59) {
+        return null;
+      }
+      return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+    };
+
+    const commitDepartTime = (formatted) => {
+      state.activeScheduledId = null;
+      state.usingNowTime = false;
+      state.departTime = formatted;
+      $("depart-time-input").value = formatted;
+      $("btn-time-now").classList.remove("is-active");
+      if (state.returnDrawerOpen && !$("return-time-input").value.trim()) {
+        $("return-time-input").value = addMinutesToHHMM(formatted, 120);
+      }
+      renderTripTabs();
+      refreshEta();
+    };
+
+    const departInput = $("depart-time-input");
+    departInput.addEventListener("focus", () => departInput.select());
+    departInput.addEventListener("input", (e) => {
+      const cleaned = e.target.value.replace(/[^\d:.]/g, "").slice(0, 5);
+      if (cleaned !== e.target.value) e.target.value = cleaned;
+      if (/^(\d{1,2}[:.]\d{2}|\d{4})$/.test(cleaned)) {
+        const parsed = parseTypedTimeHHMM(cleaned);
+        if (parsed && parsed !== state.departTime) {
+          commitDepartTime(parsed);
+        }
+      }
+    });
+    departInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        departInput.blur();
+      }
+    });
+    departInput.addEventListener("blur", () => {
+      const raw = departInput.value.trim();
+      const parsed = parseTypedTimeHHMM(raw);
+      if (parsed) {
+        if (parsed !== state.departTime || state.usingNowTime) {
+          commitDepartTime(parsed);
+        } else {
+          departInput.value = parsed;
+        }
+      } else {
+        departInput.value = state.departTime || getCurrentMytHHMM(0);
+        if (raw) showToast("Enter 24h time, e.g. 14:30", "warn");
+      }
+    });
+
+    const returnTimeInput = $("return-time-input");
+    returnTimeInput?.addEventListener("focus", () => returnTimeInput.select());
+    returnTimeInput?.addEventListener("input", (e) => {
+      const cleaned = e.target.value.replace(/[^\d:.]/g, "").slice(0, 5);
+      if (cleaned !== e.target.value) e.target.value = cleaned;
+    });
+    returnTimeInput?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        returnTimeInput.blur();
+      }
+    });
+    returnTimeInput?.addEventListener("blur", () => {
+      const raw = returnTimeInput.value.trim();
+      if (!raw) return;
+      const parsed = parseTypedTimeHHMM(raw);
+      if (parsed) {
+        returnTimeInput.value = parsed;
+      } else {
+        showToast("Enter 24h return time, e.g. 17:30", "warn");
+        returnTimeInput.value = addMinutesToHHMM(state.departTime || getCurrentMytHHMM(0), 120);
       }
     });
 
@@ -2873,7 +2961,11 @@
     }
 
     const retStopId = $("return-stop-select")?.value || state.stopId;
-    const retTime = $("return-time-input")?.value || addMinutesToHHMM(getCurrentMytHHMM(0), 120);
+    const rawRet = ($("return-time-input")?.value || "").trim().replace(".", ":");
+    const retTime =
+      /^\d{1,2}:\d{2}$/.test(rawRet)
+        ? rawRet.padStart(5, "0")
+        : addMinutesToHHMM(getCurrentMytHHMM(0), 120);
     const outTime = state.usingNowTime ? "now" : state.departTime || "now";
 
     const btn = $("btn-plan-roundtrip");
