@@ -333,6 +333,30 @@ class ETAEngine:
             "schedule_anomaly": schedule_anomaly,
         }
 
+    def _terminal_departure_for_slot(
+        self,
+        route_id: str,
+        stop_id: str,
+        service_ids: list[str],
+        stop_arr_sec: int,
+    ) -> str | None:
+        """Resolve the terminal departure HH:MM for a stop-level scheduled arrival."""
+        active_sids = set(service_ids)
+        for tid, rows in getattr(self.gtfs, "trip_stop_times", {}).items():
+            trip_meta = self.gtfs.trips.get(tid) or {}
+            if trip_meta.get("route_id") != route_id or trip_meta.get("service_id") not in active_sids:
+                continue
+            if not rows:
+                continue
+            for _, sid, arr, _ in rows:
+                if sid == stop_id:
+                    arr_sec = _hms_to_sec(arr)
+                    if arr_sec >= 0 and abs(arr_sec - stop_arr_sec) <= 30:
+                        dep = rows[0][3] or rows[0][2]
+                        if dep and len(dep) >= 5:
+                            return dep[:5]
+        return None
+
     def detect_schedule_anomaly(
         self,
         route_id: str,
@@ -388,37 +412,56 @@ class ETAEngine:
                 until_ts=now_ts,
             )
 
-        # 1. Missing bus: scheduled departure is overdue with no observed arrival & no imminent bus
+        # 1. Missing bus: scheduled departure is overdue (>= 7 min) with no observed arrival
         if last_sched_sec is not None:
             overdue_sec = now_ts - (midnight_ts + last_sched_sec)
             upper_bound = (
                 min(1800, max(480, headway_sec - 120)) if next_sched_sec is not None else 1800
             )
             if (
-                180 <= overdue_sec <= upper_bound
+                420 <= overdue_sec <= upper_bound
                 and not recent_arrival
                 and (next_live_eta_sec is None or next_live_eta_sec > 300)
             ):
                 sched_str = _fmt_hhmm(last_sched_sec)
-                overdue_min = max(3, round(overdue_sec / 60.0))
-                if next_live_eta_sec is None:
-                    msg = (
-                        f"No live {route_short} bus passed this stop "
-                        f"({overdue_min} min overdue). Timetable may be off."
-                    )
+                term_str = self._terminal_departure_for_slot(
+                    route_id, stop_id, service_ids, last_sched_sec
+                )
+                label_time = term_str if term_str and term_str != sched_str else sched_str
+                overdue_min = max(7, round(overdue_sec / 60.0))
+                if term_str and term_str != sched_str:
+                    title = f"{term_str} bus may be delayed or skipped"
+                    if next_live_eta_sec is None:
+                        msg = (
+                            f"Expected here ~{sched_str} ({overdue_min} min ago). "
+                            f"No live {route_short} bus approaching."
+                        )
+                    else:
+                        next_min = max(1, round(next_live_eta_sec / 60.0))
+                        msg = (
+                            f"Expected here ~{sched_str} ({overdue_min} min ago) "
+                            f"· Next tracked bus in ~{next_min} min."
+                        )
                 else:
-                    next_min = max(1, round(next_live_eta_sec / 60.0))
-                    msg = (
-                        f"No bus passed this stop ({overdue_min} min overdue) "
-                        f"· Next tracked bus in ~{next_min} min."
-                    )
+                    title = f"Expected ~{sched_str} arrival overdue"
+                    if next_live_eta_sec is None:
+                        msg = (
+                            f"No live {route_short} bus passed this stop "
+                            f"({overdue_min} min overdue). Timetable may be off."
+                        )
+                    else:
+                        next_min = max(1, round(next_live_eta_sec / 60.0))
+                        msg = (
+                            f"No bus passed this stop ({overdue_min} min overdue) "
+                            f"· Next tracked bus in ~{next_min} min."
+                        )
                 return {
                     "type": "missing_bus",
                     "severity": "high",
-                    "scheduled_myt": sched_str,
+                    "scheduled_myt": label_time,
                     "overdue_min": overdue_min,
                     "next_scheduled_myt": _fmt_hhmm(next_sched_sec) if next_sched_sec is not None else None,
-                    "title": f"Expected ~{sched_str} arrival overdue",
+                    "title": title,
                     "message": msg,
                 }
 
@@ -427,16 +470,27 @@ class ETAEngine:
             until_next_sec = (midnight_ts + next_sched_sec) - now_ts
             if 0 < until_next_sec <= 720:
                 next_str = _fmt_hhmm(next_sched_sec)
+                term_str = self._terminal_departure_for_slot(
+                    route_id, stop_id, service_ids, next_sched_sec
+                )
+                label_time = term_str if term_str and term_str != next_str else next_str
                 due_min = max(1, round(until_next_sec / 60.0))
+                if term_str and term_str != next_str:
+                    title = f"{term_str} bus not on GPS"
+                    msg = (
+                        f"Expected here in ~{due_min} min (~{next_str}), "
+                        f"with 0 live {route_short} buses approaching."
+                    )
+                else:
+                    title = f"Expected ~{next_str} arrival not on GPS"
+                    msg = f"Due in ~{due_min} min at this stop, with 0 live {route_short} buses approaching."
                 return {
                     "type": "untracked_upcoming",
                     "severity": "medium",
-                    "scheduled_myt": next_str,
+                    "scheduled_myt": label_time,
                     "due_in_min": due_min,
-                    "title": f"Expected ~{next_str} arrival not on GPS",
-                    "message": (
-                        f"Due in ~{due_min} min at this stop, with 0 live {route_short} buses approaching."
-                    ),
+                    "title": title,
+                    "message": msg,
                 }
 
         # 3. Delayed bus: live bus approaching, but landing >= 10 min behind the missed slot
@@ -450,17 +504,25 @@ class ETAEngine:
                 and (next_sched_sec is None or predicted_arrival_ts < (midnight_ts + next_sched_sec) - 300)
             ):
                 sched_str = _fmt_hhmm(last_sched_sec)
+                term_str = self._terminal_departure_for_slot(
+                    route_id, stop_id, service_ids, last_sched_sec
+                )
+                label_time = term_str if term_str and term_str != sched_str else sched_str
                 delay_min = max(10, round(delay_sec / 60.0))
                 plate = fresh_upcoming[0].get("license_plate", "Live bus")
+                if term_str and term_str != sched_str:
+                    title = f"{term_str} bus running ~{delay_min} min late"
+                    msg = f"Bus {plate} is tracking behind the ~{sched_str} arrival here."
+                else:
+                    title = f"Expected ~{sched_str} arrival ~{delay_min} min late"
+                    msg = f"Bus {plate} is tracking behind this stop's {sched_str} timetable."
                 return {
                     "type": "delayed_bus",
                     "severity": "medium",
-                    "scheduled_myt": sched_str,
+                    "scheduled_myt": label_time,
                     "delay_min": delay_min,
-                    "title": f"Expected ~{sched_str} arrival ~{delay_min} min late",
-                    "message": (
-                        f"Bus {plate} is tracking behind this stop's {sched_str} timetable."
-                    ),
+                    "title": title,
+                    "message": msg,
                 }
 
         return None

@@ -108,8 +108,15 @@
     await loadSchedule();
     startAutoRefresh();
 
-    // Default starting position to real GPS when available & within 350m of a route stop
-    requestUserGPS({ auto: true });
+    // Only auto-locate on page load if permission is already granted (avoids unprompted iOS denial)
+    if (navigator.permissions && typeof navigator.permissions.query === "function") {
+      navigator.permissions
+        .query({ name: "geolocation" })
+        .then((perm) => {
+          if (perm.state === "granted") requestUserGPS({ auto: true });
+        })
+        .catch(() => {});
+    }
 
     // Ensure Leaflet fills viewport cleanly after layout settle
     setTimeout(() => map?.invalidateSize(), 120);
@@ -3233,7 +3240,7 @@
       if (!auto) {
         const msg =
           err?.code === 1
-            ? "Location blocked — allow Location in Safari Settings for this site"
+            ? "Location blocked — check Safari Site Settings or iOS Location Services"
             : "Weak GPS signal indoors — using default UM stop";
         showToast(msg, "warn");
       }
