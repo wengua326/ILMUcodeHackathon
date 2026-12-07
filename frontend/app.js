@@ -1423,9 +1423,20 @@
       (s) => s.stop_id === boardStop.stop_id && s.stop_sequence === boardStop.stop_sequence
     );
 
-    const bestByStopId = new Map();
+    const isClosedLoop =
+      shapeStops.length > 1 &&
+      shapeStops[0].stop_id === shapeStops[shapeStops.length - 1].stop_id;
+
+    const occurrenceCounts = new Map();
+    shapeStops.forEach((s, idx) => {
+      if (isClosedLoop && idx === 0) return;
+      occurrenceCounts.set(s.stop_id, (occurrenceCounts.get(s.stop_id) || 0) + 1);
+    });
+
+    const reachable = [];
     shapeStops.forEach((s, idx) => {
       if (s.stop_id === boardStop.stop_id) return;
+      if (isClosedLoop && idx === 0) return;
       const isForward = s.stop_sequence > boardStop.stop_sequence;
       const distM = isForward
         ? Math.max(0, (s.dist_along_shape_m || 0) - (boardStop.dist_along_shape_m || 0))
@@ -1433,28 +1444,34 @@
           Math.max(0, s.dist_along_shape_m || 0);
       const stopsAway = isForward
         ? Math.max(1, idx - boardIdx)
-        : Math.max(1, shapeStops.length - boardIdx + idx);
-      const existing = bestByStopId.get(s.stop_id);
-      if (!existing || distM < existing.distM) {
-        const estRideMin = Math.max(1, Math.round(distM / 300.0 + stopsAway * 0.35));
-        bestByStopId.set(s.stop_id, {
-          stop_id: s.stop_id,
-          stop_name: s.stop_name,
-          lat: s.lat,
-          lon: s.lon,
-          routeId,
-          routeCode,
-          boardStopId: boardStop.stop_id,
-          distM,
-          stopsAway,
-          estRideMin,
-          isWrap: !isForward,
-          aliasHint: getStopAliasHint(s.stop_name),
-        });
-      }
+        : Math.max(1, shapeStops.length - boardIdx + idx - (isClosedLoop ? 1 : 0));
+      const estRideMin = Math.max(1, Math.round(distM / 300.0 + stopsAway * 0.35));
+      const passCount =
+        isClosedLoop && s.stop_id === shapeStops[0].stop_id
+          ? 1
+          : s.pass_count || occurrenceCounts.get(s.stop_id) || 1;
+      const passIndex =
+        passCount === 1 ? 1 : s.pass_index || 1;
+      reachable.push({
+        stop_id: s.stop_id,
+        stop_sequence: s.stop_sequence,
+        stop_name: s.stop_name,
+        lat: s.lat,
+        lon: s.lon,
+        routeId,
+        routeCode,
+        boardStopId: boardStop.stop_id,
+        distM,
+        stopsAway,
+        estRideMin,
+        pass_index: passIndex,
+        pass_count: passCount,
+        isWrap: !isForward,
+        aliasHint: getStopAliasHint(s.stop_name),
+      });
     });
 
-    const ordered = Array.from(bestByStopId.values()).sort((a, b) => a.distM - b.distM);
+    const ordered = reachable.sort((a, b) => a.stopsAway - b.stopsAway);
     return { routeId, routeCode, boardStop, boardWalkDistM, stops: ordered };
   }
 
@@ -1537,9 +1554,14 @@
         btn.type = "button";
         btn.role = "option";
         const isSelected =
-          state.destination?.stop_id === s.stop_id && g.routeId === state.routeId;
+          state.destination?.stop_id === s.stop_id &&
+          g.routeId === state.routeId &&
+          (state.destination?.stop_sequence == null ||
+            state.destination.stop_sequence === s.stop_sequence);
         btn.className = `dest-stop-item ${isSelected ? "is-selected" : ""}`;
-        const subText = s.aliasHint ? `${s.aliasHint}` : `Route ${s.routeCode} stop`;
+        const baseSub = s.aliasHint ? `${s.aliasHint}` : `Route ${s.routeCode} stop`;
+        const subText =
+          s.pass_count > 1 ? `${baseSub} · Pass ${s.pass_index} of ${s.pass_count}` : baseSub;
         btn.innerHTML = `
           <span class="dest-stop-left">
             <span class="dest-name">${escapeHtml(s.stop_name)}</span>
@@ -1623,6 +1645,7 @@
       {
         type: "stop",
         stop_id: item.stop_id,
+        stop_sequence: item.stop_sequence,
         name: item.stop_name,
         lat: item.lat,
         lon: item.lon,
@@ -1899,7 +1922,10 @@
       sh.coordinates.forEach((c) => bounds.push(c));
     });
 
+    const drawnStopIds = new Set();
     state.stops.forEach((s) => {
+      if (drawnStopIds.has(s.stop_id)) return;
+      drawnStopIds.add(s.stop_id);
       const dot = L.circleMarker([s.lat, s.lon], {
         radius: 4.5,
         color: "#0071e3",
@@ -1907,7 +1933,11 @@
         fillOpacity: 1,
         weight: 2,
       });
-      dot.bindTooltip(`${s.stop_name}`, { direction: "top", offset: [0, -6] });
+      const tipText =
+        s.pass_count > 1
+          ? `${s.stop_name} (stops ${s.pass_count}× on loop)`
+          : s.stop_name;
+      dot.bindTooltip(tipText, { direction: "top", offset: [0, -6] });
       dot.on("click", () => {
         state.activeScheduledId = null;
         state.manualBoardingStopId = s.stop_id;

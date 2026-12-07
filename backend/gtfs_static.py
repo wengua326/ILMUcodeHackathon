@@ -630,22 +630,29 @@ class GTFSStaticStore:
         return best_shid
 
     def get_route_stops(self, route_id: str) -> list[dict[str, Any]]:
-        """Return ordered stops for all directions/shapes of a route."""
-        seen: set[tuple[str, str]] = set()
+        """Return ordered stops for all directions/shapes, preserving repeated loop stops."""
+        seen: set[tuple[str, int, str]] = set()
         results: list[dict[str, Any]] = []
         for shid in self.route_shapes.get(route_id, []):
             stops = self.shape_stops.get(shid, [])
             headsign = stops[-1].stop_name if stops else ""
+            totals: dict[str, int] = defaultdict(int)
             for s in stops:
-                key = (shid, s.stop_id)
+                totals[s.stop_id] += 1
+            seen_counts: dict[str, int] = defaultdict(int)
+            for s in stops:
+                key = (shid, s.stop_sequence, s.stop_id)
                 if key in seen:
                     continue
                 seen.add(key)
+                seen_counts[s.stop_id] += 1
                 results.append(
                     {
                         "stop_id": s.stop_id,
                         "stop_name": s.stop_name,
                         "stop_sequence": s.stop_sequence,
+                        "pass_index": seen_counts[s.stop_id],
+                        "pass_count": totals[s.stop_id],
                         "shape_id": shid,
                         "direction_label": f"Towards {headsign}" if headsign else shid,
                         "lat": s.lat,
