@@ -59,7 +59,7 @@ Refined from real rides on Rapid KL **T815** and **T789** buses around Universit
 ## How It Works
 
 <p align="center">
-  <img src="./assets/readme/architecture.svg" width="100%" alt="Three-stage JomBas pipeline connecting Rapid KL GTFS-RT, GTFS Static, Open-Meteo weather, OSRM, and Photon feeds through the FastAPI decision engine into the web dashboard and Telegram Safe Ride bot">
+  <img src="./assets/readme/architecture-flow.svg" width="100%" alt="Three-stage JomBas pipeline connecting Rapid KL GTFS-RT, GTFS Static, Open-Meteo weather, OSRM, and Photon feeds through the FastAPI decision engine into the web dashboard and Telegram Safe Ride bot">
 </p>
 
 ### Core Reliability Guardrails
