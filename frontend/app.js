@@ -1863,14 +1863,14 @@
       icon: L.divIcon({
         className: "",
         html: `<div class="user-person-marker" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="17" height="17">
+          <svg viewBox="0 0 24 24" width="13" height="13">
             <circle cx="12" cy="7" r="3.6" fill="#ffffff"/>
             <path d="M5.5 20.5a6.5 6.5 0 0 1 13 0" fill="#ffffff"/>
           </svg>
         </div>`,
-        iconSize: [30, 30],
-        iconAnchor: [15, 15],
-        tooltipAnchor: [0, -16],
+        iconSize: [22, 22],
+        iconAnchor: [11, 11],
+        tooltipAnchor: [0, -12],
       }),
       zIndexOffset: 600,
     })

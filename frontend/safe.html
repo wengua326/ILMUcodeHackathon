@@ -134,16 +134,16 @@
       filter: saturate(0.55) contrast(0.95) brightness(1.04);
     }
     .person-pin {
-      width: 30px;
-      height: 30px;
+      width: 22px;
+      height: 22px;
       border-radius: 50%;
       background: var(--blue);
-      border: 2.5px solid #ffffff;
+      border: 2px solid #ffffff;
       color: #ffffff;
       display: flex;
       align-items: center;
       justify-content: center;
-      box-shadow: 0 0 0 6px rgba(0, 113, 227, 0.18), 0 3px 10px rgba(0, 0, 0, 0.22);
+      box-shadow: 0 0 0 4px rgba(0, 113, 227, 0.18), 0 2px 6px rgba(0, 0, 0, 0.2);
     }
     .meta-rows {
       display: flex;
@@ -275,9 +275,9 @@
           marker = L.marker([lat, lon], {
             icon: L.divIcon({
               className: "",
-              html: '<div class="person-pin"><svg viewBox="0 0 24 24" width="17" height="17"><circle cx="12" cy="7" r="3.6" fill="#fff"/><path d="M5.5 20.5a6.5 6.5 0 0 1 13 0" fill="#fff"/></svg></div>',
-              iconSize: [30, 30],
-              iconAnchor: [15, 15],
+              html: '<div class="person-pin"><svg viewBox="0 0 24 24" width="13" height="13"><circle cx="12" cy="7" r="3.6" fill="#fff"/><path d="M5.5 20.5a6.5 6.5 0 0 1 13 0" fill="#fff"/></svg></div>',
+              iconSize: [22, 22],
+              iconAnchor: [11, 11],
             }),
           }).addTo(map);
         } else {

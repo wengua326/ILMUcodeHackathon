@@ -789,16 +789,16 @@ button:not(:disabled):active,
 }
 
 .user-person-marker {
-  width: 30px;
-  height: 30px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
   background: var(--cobalt);
-  border: 2.5px solid #ffffff;
+  border: 2px solid #ffffff;
   color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 0 0 6px rgba(0, 113, 227, 0.18), 0 3px 10px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 0 0 4px rgba(0, 113, 227, 0.18), 0 2px 6px rgba(0, 0, 0, 0.2);
 }
 
 .dest-pin-marker {
