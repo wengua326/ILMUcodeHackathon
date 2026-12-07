@@ -462,171 +462,48 @@
   }
 
   // ------------------------------------------------------------------------
-  // Mobile 1:1 Draggable Bottom Sheet (Velocity Handoff + Rubber-Banding)
+  // Mobile View Switcher (Instant Trip | Map Toggle)
   // ------------------------------------------------------------------------
   let sheetController = null;
+  let mobileView = "trip";
+  let hasCenteredMobileMap = false;
 
   function initMobileSheet() {
-    const sheet = $("commuter-sheet");
-    const grabber = $("sheet-grabber");
-    if (!sheet || !grabber) return;
+    const viewport = $("app-viewport");
+    const btnTrip = $("btn-mobile-trip");
+    const btnMap = $("btn-mobile-map");
+    const peekBtn = $("mobile-map-peek");
+    if (!viewport || !btnTrip || !btnMap) return;
 
-    const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    let sheetY = Math.round(window.innerHeight * 0.46);
-    let velocity = 0;
-    let animId = null;
-    let dragging = false;
-    let grabOffset = 0;
-    let history = [];
+    const setView = (view) => {
+      mobileView = view === "map" ? "map" : "trip";
+      viewport.setAttribute("data-mobile-view", mobileView);
+      btnTrip.classList.toggle("is-active", mobileView === "trip");
+      btnMap.classList.toggle("is-active", mobileView === "map");
 
-    const getDetents = () => {
-      const vh = window.innerHeight;
-      return {
-        full: Math.max(66, Math.round(vh * 0.1)),
-        half: Math.round(vh * 0.46),
-        peek: Math.max(240, vh - 210),
-      };
-    };
-
-    const applyY = (y) => {
-      sheetY = y;
-      if (window.innerWidth < 960) {
-        sheet.style.setProperty("--sheet-y", `${Math.round(y * 10) / 10}px`);
-      } else {
-        sheet.style.removeProperty("--sheet-y");
+      if (mobileView === "map" && window.innerWidth < 960) {
+        setTimeout(() => {
+          map?.invalidateSize();
+          if (!hasCenteredMobileMap) {
+            hasCenteredMobileMap = true;
+            recenterMap();
+          }
+        }, 70);
       }
     };
 
-    const project = (vPxPerSec, decel = 0.996) =>
-      ((vPxPerSec / 1000) * decel) / (1 - decel);
+    btnTrip.addEventListener("click", () => setView("trip"));
+    btnMap.addEventListener("click", () => setView("map"));
+    peekBtn?.addEventListener("click", () => setView("trip"));
 
-    const rubberband = (overshoot, dim = 180, c = 0.55) =>
-      (overshoot * dim * c) / (dim + c * Math.abs(overshoot));
-
-    const cancelSpring = () => {
-      if (animId != null) {
-        cancelAnimationFrame(animId);
-        animId = null;
-      }
-    };
-
-    const springTo = (target, initialVel = 0) => {
-      cancelSpring();
-      if (window.innerWidth >= 960) return;
-      if (prefersReducedMotion.matches) {
-        applyY(target);
-        return;
-      }
-
-      // Critically damped for gentle moves, light bounce for fast flicks
-      const dampingRatio = Math.abs(initialVel) > 380 ? 0.84 : 1.0;
-      const response = 0.34;
-      const omega = (2 * Math.PI) / response;
-      const stiffness = omega * omega;
-      const damping = 2 * dampingRatio * omega;
-
-      let pos = sheetY;
-      let vel = initialVel;
-      let lastTime = performance.now();
-
-      const step = (now) => {
-        const dt = Math.min(0.032, (now - lastTime) / 1000);
-        lastTime = now;
-        const accel = -stiffness * (pos - target) - damping * vel;
-        vel += accel * dt;
-        pos += vel * dt;
-        applyY(pos);
-
-        if (Math.abs(pos - target) < 0.6 && Math.abs(vel) < 8) {
-          applyY(target);
-          animId = null;
-          return;
-        }
-        animId = requestAnimationFrame(step);
-      };
-      animId = requestAnimationFrame(step);
-    };
-
-    grabber.addEventListener("pointerdown", (e) => {
-      if (window.innerWidth >= 960) return;
-      cancelSpring();
-      dragging = true;
-      grabber.setPointerCapture(e.pointerId);
-      grabOffset = e.clientY - sheetY;
-      velocity = 0;
-      history = [{ y: e.clientY, t: performance.now() }];
-    });
-
-    grabber.addEventListener("pointermove", (e) => {
-      if (!dragging) return;
-      const now = performance.now();
-      history.push({ y: e.clientY, t: now });
-      if (history.length > 5) history.shift();
-
-      const detents = getDetents();
-      let rawY = e.clientY - grabOffset;
-      if (rawY < detents.full) {
-        rawY = detents.full + rubberband(rawY - detents.full);
-      } else if (rawY > detents.peek) {
-        rawY = detents.peek + rubberband(rawY - detents.peek);
-      }
-      applyY(rawY);
-    });
-
-    const endDrag = () => {
-      if (!dragging) return;
-      dragging = false;
-      const first = history[0];
-      const last = history[history.length - 1];
-      if (first && last && last.t > first.t) {
-        velocity = ((last.y - first.y) / (last.t - first.t)) * 1000;
-      } else {
-        velocity = 0;
-      }
-      const detents = getDetents();
-      const projected = sheetY + project(velocity);
-      const stops = [detents.full, detents.half, detents.peek];
-      const target = stops.reduce((best, s) =>
-        Math.abs(s - projected) < Math.abs(best - projected) ? s : best
-      );
-      springTo(target, velocity);
-    };
-
-    grabber.addEventListener("pointerup", endDrag);
-    grabber.addEventListener("pointercancel", endDrag);
-
-    // Keyboard & tap toggle fallback
-    grabber.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        const d = getDetents();
-        const next = sheetY > d.half + 30 ? d.half : sheetY > d.full + 30 ? d.full : d.peek;
-        springTo(next, 0);
-      }
-    });
-
-    window.addEventListener("resize", () => {
-      if (window.innerWidth >= 960) {
-        cancelSpring();
-        sheet.style.removeProperty("--sheet-y");
-      } else {
-        const d = getDetents();
-        applyY(Math.min(d.peek, Math.max(d.full, sheetY)));
-      }
-    });
-
-    if (window.innerWidth < 960) {
-      applyY(getDetents().half);
-    }
+    setView("trip");
 
     sheetController = {
+      setView,
       ensureExpanded() {
-        const d = getDetents();
-        if (sheetY > d.half + 20) springTo(d.half, 0);
+        setView("trip");
       },
-      snapToHalf() {
-        if (window.innerWidth < 960) springTo(getDetents().half, 0);
-      },
+      snapToHalf() {},
     };
   }
 
@@ -967,6 +844,8 @@
     });
     if (state.activeScheduledId == null) {
       $("hero-route-pill").textContent = code;
+      const peekRoute = $("mobile-peek-route");
+      if (peekRoute) peekRoute.textContent = code;
     }
     const chip = $("planner-from-route");
     if (chip) chip.textContent = code;
@@ -1128,6 +1007,10 @@
       void el.offsetWidth;
       el.classList.add("is-updating");
       state.lastDisplayedLeaveTime = text;
+    }
+    const peekText = $("mobile-peek-text");
+    if (peekText) {
+      peekText.textContent = text && text !== "—" ? `Leave by ${text}` : "Check trip";
     }
   }
 

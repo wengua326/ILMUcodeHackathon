@@ -591,6 +591,31 @@ def serve_index():
     return FileResponse(str(index_path))
 
 
+@app.get("/apple-touch-icon.png", include_in_schema=False)
+@app.get("/apple-touch-icon-precomposed.png", include_in_schema=False)
+def serve_apple_touch_icon():
+    icon_path = FRONTEND_DIR / "icons" / "apple-touch-icon.png"
+    if not icon_path.exists():
+        raise HTTPException(status_code=404, detail="Icon not found")
+    return FileResponse(str(icon_path), media_type="image/png")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def serve_favicon():
+    icon_path = FRONTEND_DIR / "icons" / "favicon-32.png"
+    if not icon_path.exists():
+        raise HTTPException(status_code=404, detail="Favicon not found")
+    return FileResponse(str(icon_path), media_type="image/png")
+
+
+@app.get("/manifest.json", include_in_schema=False)
+def serve_manifest():
+    manifest_path = FRONTEND_DIR / "manifest.json"
+    if not manifest_path.exists():
+        raise HTTPException(status_code=404, detail="Manifest not found")
+    return FileResponse(str(manifest_path), media_type="application/manifest+json")
+
+
 @app.get("/safe/{token}", include_in_schema=False)
 def serve_safe_ride(token: str):
     """Zero-login live ride status page (auto-refreshes every 15s via JS)."""

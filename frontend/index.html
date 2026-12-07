@@ -2,8 +2,19 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
   <title>JomBas — Rapid KL Smart Commute</title>
+  <link rel="icon" type="image/svg+xml" href="/static/icons/icon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="JomBas" />
+  <meta name="theme-color" content="#f5f5f7" />
   <meta
     name="description"
     content="Proactive Rapid KL commute assistant: live bus tracking, exact leave times, AI trip scheduling, and missed-bus rescue."
@@ -25,109 +36,110 @@
     crossorigin=""
   />
 
-  <link rel="stylesheet" href="/static/styles.css?v=18" />
+  <link rel="stylesheet" href="/static/styles.css?v=20" />
 </head>
 <body>
-  <div class="app-viewport">
+  <div id="app-viewport" class="app-viewport" data-mobile-view="trip">
+    <!-- Floating Translucent Header Pill (Pinned cleanly over Map or Mobile Trip View) -->
+    <header class="floating-topbar" role="banner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">JB</span>
+        <span class="brand-name">JomBas</span>
+      </div>
+
+      <div class="topbar-divider" aria-hidden="true"></div>
+
+      <!-- Focused 2-Route Switcher (T815 & T789) -->
+      <div class="route-switcher" role="group" aria-label="Choose route">
+        <button
+          id="btn-route-t815"
+          class="route-switch-btn is-active"
+          type="button"
+          data-route-id="30000016"
+          title="T815 · MRT Phileo Damansara ⇄ Universiti Malaya"
+        >
+          <span class="route-live-dot is-hidden" id="dot-route-30000016" aria-hidden="true"></span>
+          <span>T815</span>
+        </button>
+        <button
+          id="btn-route-t789"
+          class="route-switch-btn"
+          type="button"
+          data-route-id="T7890"
+          title="T789 · LRT Universiti ⇄ Universiti Malaya via Pantai Hillpark"
+        >
+          <span class="route-live-dot is-hidden" id="dot-route-T7890" aria-hidden="true"></span>
+          <span>T789</span>
+        </button>
+      </div>
+
+      <!-- Impact Report Trigger -->
+      <button id="btn-impact" class="glass-pill-btn" type="button" title="Commute impact report">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 20h16M7 16v-5M12 16V7M17 16v-3" />
+        </svg>
+        <span class="hide-xs">Impact</span>
+      </button>
+
+      <!-- Demo & Simulation Controls Popover (Replay + Rain Test) -->
+      <div class="popover-anchor demo-menu-wrap">
+        <button
+          id="btn-demo-menu"
+          class="glass-pill-btn demo-trigger-btn"
+          type="button"
+          aria-haspopup="true"
+          aria-expanded="false"
+          title="Simulation & demo controls"
+        >
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4" />
+          </svg>
+          <span id="demo-menu-label" class="hide-xs">Demo</span>
+          <span id="demo-active-dot" class="active-dot is-hidden" aria-hidden="true"></span>
+        </button>
+
+        <div id="demo-popover" class="glass-popover demo-popover is-hidden" role="menu" aria-label="Simulation controls">
+          <div class="popover-section-label">Data source</div>
+          <div class="segmented-control" role="group" aria-label="Data mode">
+            <button id="btn-mode-live" class="seg-btn is-active" type="button">Live GPS</button>
+            <button id="btn-mode-replay" class="seg-btn" type="button">Simulate</button>
+          </div>
+
+          <div id="sim-speed-section" class="is-hidden">
+            <div class="popover-divider"></div>
+            <div class="popover-section-label">Bus speed</div>
+            <div class="segmented-control sim-speed-control" role="group" aria-label="Simulation speed">
+              <button class="seg-btn sim-speed-btn is-active" data-speed="1" type="button">1×</button>
+              <button class="seg-btn sim-speed-btn" data-speed="2" type="button">2×</button>
+              <button class="seg-btn sim-speed-btn" data-speed="4" type="button">4×</button>
+              <button class="seg-btn sim-speed-btn" data-speed="8" type="button">8×</button>
+            </div>
+          </div>
+
+          <div class="popover-divider"></div>
+
+          <button
+            id="btn-toggle-rain"
+            class="popover-toggle-row"
+            type="button"
+            title="Simulate KL heavy rain impact on bus and walking ETAs"
+          >
+            <span class="popover-toggle-left">
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 14.9A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.24M8 19v2M12 19v2M16 19v2" />
+              </svg>
+              <span>Simulate heavy rain</span>
+            </span>
+            <span id="rain-switch-pill" class="switch-pill" aria-hidden="true"></span>
+          </button>
+        </div>
+      </div>
+    </header>
+
     <!-- ====================================================================
          LEFT / FULL-BLEED STAGE: Live Interactive Map + Floating Glass Chrome
          ==================================================================== -->
     <div class="map-stage" aria-label="Live bus map">
-      <!-- Floating Translucent Header Pill -->
-      <header class="floating-topbar" role="banner">
-        <div class="brand">
-          <span class="brand-mark" aria-hidden="true">JB</span>
-          <span class="brand-name">JomBas</span>
-        </div>
-
-        <div class="topbar-divider" aria-hidden="true"></div>
-
-        <!-- Focused 2-Route Switcher (T815 & T789) -->
-        <div class="route-switcher" role="group" aria-label="Choose route">
-          <button
-            id="btn-route-t815"
-            class="route-switch-btn is-active"
-            type="button"
-            data-route-id="30000016"
-            title="T815 · MRT Phileo Damansara ⇄ Universiti Malaya"
-          >
-            <span class="route-live-dot is-hidden" id="dot-route-30000016" aria-hidden="true"></span>
-            <span>T815</span>
-          </button>
-          <button
-            id="btn-route-t789"
-            class="route-switch-btn"
-            type="button"
-            data-route-id="T7890"
-            title="T789 · LRT Universiti ⇄ Universiti Malaya via Pantai Hillpark"
-          >
-            <span class="route-live-dot is-hidden" id="dot-route-T7890" aria-hidden="true"></span>
-            <span>T789</span>
-          </button>
-        </div>
-
-        <!-- Impact Report Trigger -->
-        <button id="btn-impact" class="glass-pill-btn" type="button" title="Commute impact report">
-          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M4 20h16M7 16v-5M12 16V7M17 16v-3" />
-          </svg>
-          <span class="hide-xs">Impact</span>
-        </button>
-
-        <!-- Demo & Simulation Controls Popover (Replay + Rain Test) -->
-        <div class="popover-anchor demo-menu-wrap">
-          <button
-            id="btn-demo-menu"
-            class="glass-pill-btn demo-trigger-btn"
-            type="button"
-            aria-haspopup="true"
-            aria-expanded="false"
-            title="Simulation & demo controls"
-          >
-            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4" />
-            </svg>
-            <span id="demo-menu-label" class="hide-xs">Demo</span>
-            <span id="demo-active-dot" class="active-dot is-hidden" aria-hidden="true"></span>
-          </button>
-
-          <div id="demo-popover" class="glass-popover demo-popover is-hidden" role="menu" aria-label="Simulation controls">
-            <div class="popover-section-label">Data source</div>
-            <div class="segmented-control" role="group" aria-label="Data mode">
-              <button id="btn-mode-live" class="seg-btn is-active" type="button">Live GPS</button>
-              <button id="btn-mode-replay" class="seg-btn" type="button">Simulate</button>
-            </div>
-
-            <div id="sim-speed-section" class="is-hidden">
-              <div class="popover-divider"></div>
-              <div class="popover-section-label">Bus speed</div>
-              <div class="segmented-control sim-speed-control" role="group" aria-label="Simulation speed">
-                <button class="seg-btn sim-speed-btn is-active" data-speed="1" type="button">1×</button>
-                <button class="seg-btn sim-speed-btn" data-speed="2" type="button">2×</button>
-                <button class="seg-btn sim-speed-btn" data-speed="4" type="button">4×</button>
-                <button class="seg-btn sim-speed-btn" data-speed="8" type="button">8×</button>
-              </div>
-            </div>
-
-            <div class="popover-divider"></div>
-
-            <button
-              id="btn-toggle-rain"
-              class="popover-toggle-row"
-              type="button"
-              title="Simulate KL heavy rain impact on bus and walking ETAs"
-            >
-              <span class="popover-toggle-left">
-                <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M4 14.9A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.24M8 19v2M12 19v2M16 19v2" />
-                </svg>
-                <span>Simulate heavy rain</span>
-              </span>
-              <span id="rain-switch-pill" class="switch-pill" aria-hidden="true"></span>
-            </button>
-          </div>
-        </div>
-      </header>
 
       <!-- Live Leaflet Map Canvas -->
       <div id="map" class="map-canvas" role="application" aria-label="Interactive Rapid KL bus route map"></div>
@@ -181,6 +193,13 @@
           <span class="hide-xs">Fit</span>
         </button>
       </div>
+
+      <!-- Mobile Map Floating Summary Peek Pill -->
+      <button id="mobile-map-peek" class="mobile-map-peek" type="button" aria-label="View trip details">
+        <span id="mobile-peek-route" class="mobile-peek-badge">T815</span>
+        <span id="mobile-peek-text" class="mobile-peek-text">Leave by —</span>
+        <span class="mobile-peek-cta">Details ›</span>
+      </button>
     </div>
 
     <!-- ====================================================================
@@ -493,6 +512,23 @@
         </footer>
       </div>
     </aside>
+
+    <!-- Mobile Floating Bottom View Switcher (Trip | Map) -->
+    <nav id="mobile-view-nav" class="mobile-view-nav" aria-label="Switch mobile view">
+      <button id="btn-mobile-trip" class="mobile-view-btn is-active" type="button" data-view="trip">
+        <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="4" y="3" width="16" height="14" rx="3" />
+          <path d="M4 11h16M8 20l1.5-3M16 20l-1.5-3M8.5 14h.01M15.5 14h.01" />
+        </svg>
+        <span>Trip</span>
+      </button>
+      <button id="btn-mobile-map" class="mobile-view-btn" type="button" data-view="map">
+        <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 6.5 9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20V6.5ZM9 4v13.5M15 6.5V20" />
+        </svg>
+        <span>Map</span>
+      </button>
+    </nav>
   </div>
 
   <!-- ======================================================================
@@ -654,6 +690,6 @@
     integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
     crossorigin=""
   ></script>
-  <script src="/static/app.js?v=18"></script>
+  <script src="/static/app.js?v=20"></script>
 </body>
 </html>
