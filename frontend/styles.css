@@ -1648,25 +1648,29 @@ button:not(:disabled):active,
 .anomaly-callout {
   display: flex;
   align-items: flex-start;
-  gap: 9px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--amber-bg);
-  border-left: 3px solid var(--amber);
-  color: var(--amber-ink);
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: 13px;
+  background: var(--bg-canvas);
+  border: 0.5px solid var(--hairline);
+  color: var(--ink-primary);
   font-size: 0.8rem;
   line-height: 1.4;
 }
 
-.anomaly-callout.is-high {
-  background: var(--crimson-bg);
-  border-left-color: var(--crimson);
-  color: var(--crimson-ink);
+.anomaly-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-top: 5px;
+  flex-shrink: 0;
+  background: var(--amber);
+  box-shadow: 0 0 0 3px rgba(178, 80, 0, 0.14);
 }
 
-.anomaly-callout .ico {
-  flex-shrink: 0;
-  margin-top: 2px;
+.anomaly-callout.is-high .anomaly-dot {
+  background: var(--crimson);
+  box-shadow: 0 0 0 3px rgba(215, 0, 21, 0.12);
 }
 
 .anomaly-copy {
@@ -1679,24 +1683,33 @@ button:not(:disabled):active,
 
 .anomaly-copy strong {
   font-size: 0.81rem;
-  font-weight: 700;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink-primary);
+}
+
+.anomaly-copy span {
+  font-size: 0.76rem;
+  color: var(--ink-secondary);
 }
 
 .anomaly-action-btn {
   flex-shrink: 0;
   align-self: center;
-  padding: 5px 10px;
+  padding: 5px 11px;
   border-radius: var(--radius-pill);
-  border: none;
-  background: rgba(255, 255, 255, 0.85);
-  color: inherit;
-  font-size: 0.74rem;
-  font-weight: 700;
+  border: 0.5px solid var(--hairline);
+  background: #ffffff;
+  color: var(--cobalt);
+  font-size: 0.75rem;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
   cursor: pointer;
+  transition: background 140ms ease;
 }
 
 .anomaly-action-btn:hover {
-  background: #ffffff;
+  background: #fafafa;
 }
 
 .nudge-callout {
@@ -1900,12 +1913,24 @@ button:not(:disabled):active,
 }
 
 .freq-anomaly-pill {
-  font-size: 0.7rem;
-  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.71rem;
+  font-weight: 600;
   padding: 2px 8px;
   border-radius: var(--radius-pill);
-  background: var(--crimson-bg);
-  color: var(--crimson-ink);
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+}
+
+.freq-anomaly-pill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--crimson);
+  flex-shrink: 0;
 }
 
 .freq-hours-line {

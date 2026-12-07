@@ -869,7 +869,7 @@
       ? `${clock.isWeekend ? "Weekend" : "Weekday"} · ${activeNow.name}`
       : "Closed";
 
-    $("freq-corridor").textContent = `${spec.corridor} · ${spec.meta}`;
+    $("freq-corridor").textContent = `${spec.corridor} · Terminal departures · ${spec.meta}`;
     $("freq-source-link").href = spec.sourceUrl;
 
     $("btn-freq-weekday").classList.toggle("is-active", viewDay === "weekday");
@@ -1751,7 +1751,7 @@
     $("schedule-anomaly-title").textContent = anomaly.title || "Timetable discrepancy detected";
     $("schedule-anomaly-msg").textContent = anomaly.message || "";
     banner.classList.remove("is-hidden");
-    pill.textContent = anomaly.scheduled_myt ? `${anomaly.scheduled_myt} missing/late` : "Timetable alert";
+    pill.textContent = anomaly.scheduled_myt ? `~${anomaly.scheduled_myt} overdue` : "Service delay";
     pill.classList.remove("is-hidden");
   }
 

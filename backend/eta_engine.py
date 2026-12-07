@@ -403,15 +403,14 @@ class ETAEngine:
                 overdue_min = max(3, round(overdue_sec / 60.0))
                 if next_live_eta_sec is None:
                     msg = (
-                        f"Route {route_short} was scheduled around {sched_str} "
-                        f"({overdue_min} min ago), but no live bus passed or is approaching this stop. "
-                        "The timetable may be inaccurate right now."
+                        f"No live {route_short} bus passed this stop "
+                        f"({overdue_min} min overdue). Timetable may be off."
                     )
                 else:
                     next_min = max(1, round(next_live_eta_sec / 60.0))
                     msg = (
-                        f"Route {route_short} {sched_str} bus did not pass "
-                        f"({overdue_min} min overdue). Next tracked bus is ~{next_min} min away."
+                        f"No bus passed this stop ({overdue_min} min overdue) "
+                        f"· Next tracked bus in ~{next_min} min."
                     )
                 return {
                     "type": "missing_bus",
@@ -419,7 +418,7 @@ class ETAEngine:
                     "scheduled_myt": sched_str,
                     "overdue_min": overdue_min,
                     "next_scheduled_myt": _fmt_hhmm(next_sched_sec) if next_sched_sec is not None else None,
-                    "title": f"Scheduled {sched_str} bus appears missing",
+                    "title": f"Expected ~{sched_str} arrival overdue",
                     "message": msg,
                 }
 
@@ -434,11 +433,9 @@ class ETAEngine:
                     "severity": "medium",
                     "scheduled_myt": next_str,
                     "due_in_min": due_min,
-                    "title": f"No live bus tracked for {next_str} slot",
+                    "title": f"Expected ~{next_str} arrival not on GPS",
                     "message": (
-                        f"Timetable expects a Route {route_short} bus in ~{due_min} min "
-                        f"({next_str}), but 0 live GPS buses are approaching. "
-                        "This departure may be delayed, skipped, or GPS-offline."
+                        f"Due in ~{due_min} min at this stop, with 0 live {route_short} buses approaching."
                     ),
                 }
 
@@ -460,10 +457,9 @@ class ETAEngine:
                     "severity": "medium",
                     "scheduled_myt": sched_str,
                     "delay_min": delay_min,
-                    "title": f"Scheduled {sched_str} bus running ~{delay_min} min late",
+                    "title": f"Expected ~{sched_str} arrival ~{delay_min} min late",
                     "message": (
-                        f"Live GPS tracks bus {plate} arriving "
-                        f"~{delay_min} min behind the {sched_str} timetable."
+                        f"Bus {plate} is tracking behind this stop's {sched_str} timetable."
                     ),
                 }
 
