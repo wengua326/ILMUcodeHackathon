@@ -12,7 +12,7 @@
   <a href="#api-reference">API</a>
 </p>
 
-**JomBas** is a zero-login, map-first bus commute assistant built for Universiti Malaya and Rapid KL commuters riding **T815** (*MRT Phileo Damansara ⇄ Universiti Malaya*) and **T789** (*LRT Universiti ⇄ Universiti Malaya via Pantai Hillpark*). Try it live at **[https://jombas.onrender.com](https://jombas.onrender.com)**: instead of showing raw ETAs without context, it combines official **Rapid KL GTFS-RT GPS**, **Open-Meteo** rain impact, and **OSRM** walking times to tell you the exact minute to leave.
+**JomBas** — **Built with ILMUcode** for **ILMUcode: Jom Bina Hackathon** (YTL AI Labs) — is a zero-login, map-first bus commute assistant for Universiti Malaya and Rapid KL commuters riding **T815** (*MRT Phileo Damansara ⇄ Universiti Malaya*) and **T789** (*LRT Universiti ⇄ Universiti Malaya via Pantai Hillpark*). Try it live at **[https://jombas.onrender.com](https://jombas.onrender.com)**: instead of showing raw ETAs without context, it combines official **Rapid KL GTFS-RT GPS**, **Open-Meteo** rain impact, and **OSRM** walking times to tell you the exact minute to leave.
 
 ---
 
@@ -48,11 +48,11 @@
 
 ## Field-Tested Campus Iterations
 
-Refined from real rides on Rapid KL **T815** and **T789** buses around Universiti Malaya:
+Tested live on Rapid KL **T815** and **T789** buses with real Universiti Malaya commuters outside the team:
 
-- **Walk safety buffer (`2 min → 5 min`):** Raised after real campus stop walks showed 2 minutes left riders sprinting to reach boarding points.
-- **2-pass loop disambiguation:** Preserved all 28 `(stop_sequence, stop_id)` stops along T815's campus loop so stops visited twice display clearly as `Pass 1 of 2` and `Pass 2 of 2`.
-- **One-handed 40/60 mobile split & iOS fixes:** Pinned the live map on the top 40%, replaced native time-picker wheels with direct `HH:MM` text inputs, switched manifest display to `browser` with permission-gated auto-GPS for reliable iOS Safari location, and kept emergency contact preferences local in browser storage.
+- **Emily (night-bus commuter after lion dance practice):** Tested `jombas.onrender.com` live on her `10:38 PM` bus ride back to her hostel, confirmed live ETA accuracy, and requested **multiple trusted contacts** in Safe Ride as a next iteration.
+- **Ethan (daily T815 campus commuter):** Tested the `12:00 PM` T815 departure from `FAKULTI SAINS KOMPUTER` (`Leave by 12:05`), praised the mobile split UI, and noted that the `+ Return` round-trip drawer could be simplified further.
+- **Shipped fixes from campus testing:** Raised the walk safety buffer (`2 min → 5 min`), preserved all 28 `(stop_sequence, stop_id)` stops along T815's campus loop (`Pass 1 of 2` / `Pass 2 of 2`), pinned the 40/60 one-handed mobile split, replaced native time-picker wheels with direct `HH:MM` text inputs, and added permission-gated auto-GPS for reliable iOS Safari location.
 
 ---
 
