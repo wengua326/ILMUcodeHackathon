@@ -124,14 +124,16 @@ button:not(:disabled):active,
 
 /* macOS-style discrete scrollbars */
 .sheet-scroll::-webkit-scrollbar,
+.commuter-sheet::-webkit-scrollbar,
 .dest-stop-menu::-webkit-scrollbar,
 .modal-dialog::-webkit-scrollbar,
 .route-list::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 
 .sheet-scroll::-webkit-scrollbar-track,
+.commuter-sheet::-webkit-scrollbar-track,
 .dest-stop-menu::-webkit-scrollbar-track,
 .modal-dialog::-webkit-scrollbar-track,
 .route-list::-webkit-scrollbar-track {
@@ -139,17 +141,19 @@ button:not(:disabled):active,
 }
 
 .sheet-scroll::-webkit-scrollbar-thumb,
+.commuter-sheet::-webkit-scrollbar-thumb,
 .dest-stop-menu::-webkit-scrollbar-thumb,
 .modal-dialog::-webkit-scrollbar-thumb,
 .route-list::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.16);
+  background: rgba(0, 0, 0, 0.14);
   border-radius: 999px;
 }
 
 .sheet-scroll::-webkit-scrollbar-thumb:hover,
+.commuter-sheet::-webkit-scrollbar-thumb:hover,
 .dest-stop-menu::-webkit-scrollbar-thumb:hover,
 .modal-dialog::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.28);
+  background: rgba(0, 0, 0, 0.26);
 }
 
 /* Crisp vector icons */
@@ -2853,10 +2857,10 @@ button:not(:disabled):active,
 }
 
 /* ==========================================================================
-   Mobile Responsive: Native iOS Trip | Map Switcher + Anti-Zoom Polish
+   Mobile Responsive: Fixed 40/60 Live Map + Details Split & Full-Screen Picker
    ========================================================================== */
-.mobile-view-nav,
-.mobile-map-peek {
+.mobile-only-fab,
+.mobile-stop-picker {
   display: none;
 }
 
@@ -2866,35 +2870,83 @@ button:not(:disabled):active,
   .planner-time-field input[type="time"],
   .return-select,
   .field-return-time input[type="time"],
-  .safe-field input {
+  .safe-field input,
+  .mobile-picker-search-wrap input {
     font-size: 16px;
   }
 
   .app-viewport {
-    display: block;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100dvh;
+    overflow: hidden;
   }
 
   .map-stage {
-    position: fixed;
-    inset: 0;
+    position: relative;
+    flex: 0 0 40dvh;
+    height: 40dvh;
+    min-height: 210px;
     width: 100%;
-    height: 100dvh;
     z-index: 1;
+    transition: flex-basis 240ms var(--ease-spring), height 240ms var(--ease-spring);
   }
 
   .floating-topbar {
-    top: calc(env(safe-area-inset-top, 0px) + 10px);
-    left: 12px;
-    right: 12px;
-    width: calc(100% - 24px);
+    position: fixed;
+    top: calc(env(safe-area-inset-top, 0px) + 8px);
+    left: 10px;
+    right: 10px;
+    width: calc(100% - 20px);
     max-width: none;
     z-index: 720;
     justify-content: space-between;
+    gap: 4px;
+    padding: 4px 6px;
   }
 
-  .leaflet-top.leaflet-left {
-    top: calc(env(safe-area-inset-top, 0px) + 66px);
-    left: 12px;
+  .topbar-divider {
+    display: none;
+  }
+
+  .floating-topbar .brand {
+    gap: 6px;
+    padding-right: 0;
+  }
+
+  .floating-topbar .brand-mark {
+    width: 26px;
+    height: 26px;
+    font-size: 0.72rem;
+  }
+
+  .floating-topbar .brand-name {
+    font-size: 0.88rem;
+  }
+
+  .floating-topbar .route-switch-btn {
+    padding: 0 9px;
+    font-size: 0.77rem;
+  }
+
+  .floating-topbar .glass-pill-btn {
+    padding: 0 8px;
+  }
+
+  .leaflet-control-zoom {
+    display: none !important;
+  }
+
+  .leaflet-bottom.leaflet-right {
+    left: 0;
+    right: auto;
+  }
+
+  .leaflet-control-attribution {
+    border-radius: 0 8px 0 0;
+    font-size: 9px !important;
+    opacity: 0.72;
   }
 
   .map-bottom-left {
@@ -2902,38 +2954,65 @@ button:not(:disabled):active,
   }
 
   .map-fab-stack {
-    top: calc(env(safe-area-inset-top, 0px) + 66px);
-    bottom: auto;
-    right: 12px;
-    flex-direction: column;
+    position: absolute;
+    top: auto;
+    bottom: 10px;
+    right: 10px;
+    flex-direction: row;
+    gap: 6px;
+    z-index: 450;
+  }
+
+  .map-fab-btn {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .map-fab-stack .map-fab-btn span {
+    display: none;
+  }
+
+  .mobile-only-fab {
+    display: inline-flex;
   }
 
   .commuter-sheet {
-    position: fixed;
-    inset: 0;
+    position: relative;
+    inset: auto;
+    flex: 1 1 60dvh;
+    min-height: 0;
     width: 100%;
-    height: 100dvh;
-    z-index: 600;
+    height: auto;
+    z-index: 10;
     border-left: none;
-    border-top: none;
+    border-top: 0.5px solid rgba(0, 0, 0, 0.08);
+    box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.05);
     border-radius: 0;
-    box-shadow: none;
     background: var(--bg-canvas);
-    padding-top: calc(env(safe-area-inset-top, 0px) + 62px);
-    transform: none;
-    transition: opacity 200ms var(--ease-spring), transform 220ms var(--ease-spring);
+    padding-top: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    display: flex;
+    flex-direction: column;
+    transition: opacity 200ms ease, flex-basis 240ms var(--ease-spring);
   }
 
-  .app-viewport[data-mobile-view="map"] .commuter-sheet {
-    opacity: 0;
-    pointer-events: none;
-    transform: translateY(16px);
+  .app-viewport.is-map-expanded .map-stage {
+    flex: 1 1 100dvh;
+    height: 100dvh;
   }
 
-  .app-viewport[data-mobile-view="trip"] .mobile-map-peek,
-  .app-viewport[data-mobile-view="trip"] .map-fab-stack,
-  .app-viewport[data-mobile-view="trip"] .leaflet-top.leaflet-left {
+  .app-viewport.is-map-expanded .commuter-sheet {
+    flex: 0 0 0px;
+    height: 0;
+    min-height: 0;
+    padding: 0;
     opacity: 0;
+    overflow: hidden;
+    border-top: none;
     pointer-events: none;
   }
 
@@ -2942,11 +3021,22 @@ button:not(:disabled):active,
   }
 
   .command-zone {
-    padding: 6px 14px 10px;
+    position: static;
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    padding: 12px 14px 4px;
+    flex-shrink: 0;
+  }
+
+  .command-zone::after {
+    display: none;
   }
 
   .sheet-scroll {
-    padding: 10px 14px calc(92px + env(safe-area-inset-bottom, 0px));
+    flex: 0 0 auto;
+    overflow: visible;
+    padding: 8px 14px calc(28px + env(safe-area-inset-bottom, 0px));
   }
 
   .dest-stop-menu {
@@ -2966,101 +3056,82 @@ button:not(:disabled):active,
     max-width: 100%;
   }
 
-  .mobile-map-peek {
-    display: inline-flex;
+  /* Full-Screen iOS Stop Picker Sheet */
+  .mobile-stop-picker {
+    display: flex;
+    flex-direction: column;
     position: fixed;
-    left: 16px;
-    right: 16px;
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 80px);
-    z-index: 700;
-    max-width: 360px;
-    margin: 0 auto;
+    inset: 0;
+    z-index: 960;
+    background: var(--bg-canvas);
+    padding-top: env(safe-area-inset-top, 0px);
+    animation: fade-in 160ms ease;
+  }
+
+  .mobile-picker-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 16px 10px;
+    flex-shrink: 0;
+  }
+
+  .mobile-picker-title {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 1.08rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--ink-primary);
+  }
+
+  .mobile-picker-cancel {
+    border: none;
+    background: transparent;
+    padding: 4px 2px;
+    color: var(--cobalt);
+    font-size: 0.94rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .mobile-picker-search-wrap {
+    margin: 0 14px 10px;
+    padding: 0 12px;
     height: 42px;
-    padding: 0 14px;
-    border-radius: var(--radius-pill);
-    background: var(--glass-bg-strong);
-    backdrop-filter: blur(24px) saturate(190%);
-    -webkit-backdrop-filter: blur(24px) saturate(190%);
-    border: 0.5px solid var(--glass-border);
-    box-shadow: var(--shadow-glass), var(--glass-specular);
+    border-radius: 12px;
+    background: #ffffff;
+    border: 0.5px solid var(--hairline);
+    box-shadow: var(--shadow-control);
+    display: flex;
     align-items: center;
     gap: 8px;
-    cursor: pointer;
-    transition: opacity 180ms ease, transform 200ms var(--ease-spring);
-  }
-
-  .mobile-peek-badge {
-    padding: 2px 8px;
-    border-radius: var(--radius-pill);
-    background: var(--cobalt-tint);
-    color: var(--cobalt);
-    font-size: 0.72rem;
-    font-weight: 700;
+    color: var(--ink-muted);
     flex-shrink: 0;
   }
 
-  .mobile-peek-text {
+  .mobile-picker-search-wrap input {
     flex: 1;
     min-width: 0;
-    text-align: left;
-    font-size: 0.82rem;
-    font-weight: 600;
-    color: var(--ink-primary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .mobile-peek-cta {
-    font-size: 0.76rem;
-    font-weight: 600;
-    color: var(--cobalt);
-    flex-shrink: 0;
-  }
-
-  .mobile-view-nav {
-    display: inline-flex;
-    position: fixed;
-    left: 50%;
-    transform: translateX(-50%);
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 20px);
-    z-index: 750;
-    padding: 4px;
-    gap: 4px;
-    border-radius: var(--radius-pill);
-    background: rgba(255, 255, 255, 0.88);
-    backdrop-filter: blur(28px) saturate(195%);
-    -webkit-backdrop-filter: blur(28px) saturate(195%);
-    border: 0.5px solid var(--glass-border);
-    box-shadow: var(--shadow-popover), var(--glass-specular);
-  }
-
-  .leaflet-control-attribution {
-    font-size: 9px !important;
-    opacity: 0.72;
-  }
-
-  .mobile-view-btn {
-    height: 40px;
-    padding: 0 22px;
     border: none;
-    border-radius: var(--radius-pill);
     background: transparent;
-    color: var(--ink-secondary);
-    font-size: 0.86rem;
-    font-weight: 600;
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    cursor: pointer;
-    transition: background 180ms var(--ease-spring), color 160ms ease, box-shadow 180ms ease;
+    outline: none;
+    color: var(--ink-primary);
   }
 
-  .mobile-view-btn.is-active {
-    background: var(--ink-primary);
-    color: #ffffff;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+  .mobile-picker-list {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 0 14px calc(28px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .mobile-picker-list .dest-stop-item {
+    background: #ffffff;
+    border: 0.5px solid var(--hairline);
+    border-radius: 13px;
+    padding: 11px 13px;
+    margin-bottom: 6px;
   }
 
   .alt-cards,
@@ -3075,7 +3146,7 @@ button:not(:disabled):active,
   .toast-stack {
     top: auto;
     right: auto;
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 74px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
     left: 50%;
     transform: translateX(-50%);
     align-items: center;

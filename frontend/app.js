@@ -243,18 +243,28 @@
         if (state.impactModalOpen) setImpactModal(false);
         if (!$("bell-modal")?.classList.contains("is-hidden")) dismissBell();
         closeDestStopMenu();
+        closeMobileStopPicker();
       }
     });
 
     // Structured Reachable-Stops Picker
     const destInput = $("dest-stop-input");
+    const isMobileViewport = () => window.innerWidth < 960;
+
     destInput.addEventListener("focus", () => {
-      if (window.innerWidth < 960 && sheetController) {
-        sheetController.ensureExpanded();
+      if (isMobileViewport()) {
+        destInput.blur();
+        openMobileStopPicker("");
+        return;
       }
       openDestStopMenu("");
     });
     destInput.addEventListener("click", () => {
+      if (isMobileViewport()) {
+        destInput.blur();
+        openMobileStopPicker("");
+        return;
+      }
       openDestStopMenu("");
     });
     destInput.addEventListener("input", (e) => {
@@ -266,12 +276,30 @@
     });
     $("btn-toggle-stops").addEventListener("click", (e) => {
       e.stopPropagation();
+      if (isMobileViewport()) {
+        openMobileStopPicker("");
+        return;
+      }
       if (state.destMenuOpen) {
         closeDestStopMenu();
       } else {
         openDestStopMenu("");
         destInput.focus();
       }
+    });
+
+    $("btn-close-stop-picker")?.addEventListener("click", closeMobileStopPicker);
+    $("mobile-stop-search")?.addEventListener("input", (e) => {
+      const q = e.target.value;
+      $("btn-clear-picker-search")?.classList.toggle("is-hidden", !q.trim());
+      populateStopListContainer($("mobile-stop-list"), q.trim());
+    });
+    $("btn-clear-picker-search")?.addEventListener("click", () => {
+      const searchEl = $("mobile-stop-search");
+      if (!searchEl) return;
+      searchEl.value = "";
+      $("btn-clear-picker-search")?.classList.add("is-hidden");
+      populateStopListContainer($("mobile-stop-list"), "");
     });
 
     $("btn-clear-dest").addEventListener("click", () => {
@@ -462,47 +490,44 @@
   }
 
   // ------------------------------------------------------------------------
-  // Mobile View Switcher (Instant Trip | Map Toggle)
+  // Mobile Map Expand Toggle (Fixed 40/60 Split <-> 100% Map)
   // ------------------------------------------------------------------------
   let sheetController = null;
-  let mobileView = "trip";
-  let hasCenteredMobileMap = false;
 
   function initMobileSheet() {
     const viewport = $("app-viewport");
-    const btnTrip = $("btn-mobile-trip");
-    const btnMap = $("btn-mobile-map");
-    const peekBtn = $("mobile-map-peek");
-    if (!viewport || !btnTrip || !btnMap) return;
+    const expandBtn = $("btn-expand-map");
+    const expandIco = $("expand-map-ico");
+    if (!viewport) return;
 
-    const setView = (view) => {
-      mobileView = view === "map" ? "map" : "trip";
-      viewport.setAttribute("data-mobile-view", mobileView);
-      btnTrip.classList.toggle("is-active", mobileView === "trip");
-      btnMap.classList.toggle("is-active", mobileView === "map");
-
-      if (mobileView === "map" && window.innerWidth < 960) {
-        setTimeout(() => {
-          map?.invalidateSize();
-          if (!hasCenteredMobileMap) {
-            hasCenteredMobileMap = true;
-            recenterMap();
-          }
-        }, 70);
+    const setExpanded = (expanded) => {
+      viewport.classList.toggle("is-map-expanded", expanded);
+      if (expandBtn) {
+        expandBtn.title = expanded ? "Show trip panel" : "Expand map";
+        expandBtn.setAttribute("aria-label", expandBtn.title);
       }
+      if (expandIco) {
+        expandIco.innerHTML = expanded
+          ? '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />'
+          : '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />';
+      }
+      setTimeout(() => map?.invalidateSize({ pan: false }), 60);
+      setTimeout(() => map?.invalidateSize({ pan: false }), 260);
     };
 
-    btnTrip.addEventListener("click", () => setView("trip"));
-    btnMap.addEventListener("click", () => setView("map"));
-    peekBtn?.addEventListener("click", () => setView("trip"));
+    expandBtn?.addEventListener("click", () => {
+      setExpanded(!viewport.classList.contains("is-map-expanded"));
+    });
 
-    setView("trip");
+    window.addEventListener("resize", () => {
+      if (window.innerWidth >= 960 && viewport.classList.contains("is-map-expanded")) {
+        setExpanded(false);
+      }
+    });
 
     sheetController = {
-      setView,
-      ensureExpanded() {
-        setView("trip");
-      },
+      setView() {},
+      ensureExpanded() {},
       snapToHalf() {},
     };
   }
@@ -844,8 +869,6 @@
     });
     if (state.activeScheduledId == null) {
       $("hero-route-pill").textContent = code;
-      const peekRoute = $("mobile-peek-route");
-      if (peekRoute) peekRoute.textContent = code;
     }
     const chip = $("planner-from-route");
     if (chip) chip.textContent = code;
@@ -1007,10 +1030,6 @@
       void el.offsetWidth;
       el.classList.add("is-updating");
       state.lastDisplayedLeaveTime = text;
-    }
-    const peekText = $("mobile-peek-text");
-    if (peekText) {
-      peekText.textContent = text && text !== "—" ? `Leave by ${text}` : "Check trip";
     }
   }
 
@@ -1404,11 +1423,8 @@
     return groups;
   }
 
-  function openDestStopMenu(filterText = "") {
-    const box = $("dest-stop-menu");
-    const input = $("dest-stop-input");
-    if (!box || !input) return;
-
+  function populateStopListContainer(box, filterText = "") {
+    if (!box) return;
     const groups = buildReachableGroups(filterText);
     box.innerHTML = "";
     let totalRendered = 0;
@@ -1452,7 +1468,14 @@
         : "Loading reachable stops…";
       box.appendChild(empty);
     }
+  }
 
+  function openDestStopMenu(filterText = "") {
+    const box = $("dest-stop-menu");
+    const input = $("dest-stop-input");
+    if (!box || !input) return;
+
+    populateStopListContainer(box, filterText);
     state.destMenuOpen = true;
     box.classList.remove("is-hidden");
     input.setAttribute("aria-expanded", "true");
@@ -1466,8 +1489,29 @@
     if (input) input.setAttribute("aria-expanded", "false");
   }
 
+  function openMobileStopPicker(filterText = "") {
+    const picker = $("mobile-stop-picker");
+    const searchEl = $("mobile-stop-search");
+    const listEl = $("mobile-stop-list");
+    if (!picker || !listEl) return;
+    if (searchEl) searchEl.value = filterText;
+    $("btn-clear-picker-search")?.classList.toggle("is-hidden", !filterText.trim());
+    populateStopListContainer(listEl, filterText);
+    picker.classList.remove("is-hidden");
+    $("dest-stop-input")?.setAttribute("aria-expanded", "true");
+  }
+
+  function closeMobileStopPicker() {
+    const picker = $("mobile-stop-picker");
+    if (picker && !picker.classList.contains("is-hidden")) {
+      picker.classList.add("is-hidden");
+      $("dest-stop-input")?.setAttribute("aria-expanded", "false");
+    }
+  }
+
   async function selectReachableStopItem(item) {
     closeDestStopMenu();
+    closeMobileStopPicker();
     state.activeScheduledId = null;
     renderTripTabs();
 
@@ -1592,7 +1636,17 @@
     })
       .bindTooltip(`Destination: ${state.destination.name}`, { direction: "top" })
       .addTo(map);
-    map.panTo(pos, { animate: true });
+    if (window.innerWidth < 960) {
+      map.fitBounds(
+        [
+          [state.userLat, state.userLon],
+          pos,
+        ],
+        { padding: [26, 26], maxZoom: 15 }
+      );
+    } else {
+      map.panTo(pos, { animate: true });
+    }
   }
 
   // ------------------------------------------------------------------------
@@ -1916,7 +1970,8 @@
       map.setView(points[0], 14);
       return;
     }
-    map.fitBounds(points, { padding: [60, 60], maxZoom: 15 });
+    const pad = window.innerWidth < 960 ? [28, 28] : [60, 60];
+    map.fitBounds(points, { padding: pad, maxZoom: 15 });
   }
 
   // ------------------------------------------------------------------------
@@ -3117,68 +3172,87 @@
       return;
     }
     $("gps-btn-label").textContent = "Locating…";
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = pos.coords.latitude;
-        const lon = pos.coords.longitude;
-        await preloadAllowedRouteStops();
 
-        const currentInfo = nearestStopInfo(lat, lon, state.stops);
-        if (currentInfo.distM <= MAX_STATION_RADIUS_M) {
-          $("gps-btn-label").textContent = "GPS On";
-          setUserLocation(lat, lon, "gps");
-          if (!auto) {
-            recenterMap();
-            showToast("Using your GPS location");
-          }
-          return;
-        }
+    const onSuccess = async (pos) => {
+      const lat = pos.coords.latitude;
+      const lon = pos.coords.longitude;
+      await preloadAllowedRouteStops();
 
-        // Check if GPS is within 350m of another allowed route (T815 <-> T789)
-        let bestAltRid = null;
-        let bestAltDist = Infinity;
-        for (const rid of ALLOWED_ROUTE_IDS) {
-          if (rid === state.routeId) continue;
-          const info = nearestStopInfo(lat, lon, state.routeStopsByRoute[rid] || []);
-          if (info.distM < bestAltDist) {
-            bestAltDist = info.distM;
-            bestAltRid = rid;
-          }
-        }
-
-        if (bestAltRid && bestAltDist <= MAX_STATION_RADIUS_M) {
-          $("gps-btn-label").textContent = "GPS On";
-          state.userLat = Number(lat.toFixed(5));
-          state.userLon = Number(lon.toFixed(5));
-          state.locationSource = "gps";
-          state.manualBoardingStopId = null;
-          state.activeScheduledId = null;
-          state.hasFitBoundsForRoute = null;
-          state.routeId = bestAltRid;
-          renderTripTabs();
-          await selectRoute(bestAltRid, null);
-          if (!auto) recenterMap();
-          showToast(`Switched to Route ${routeShortNameFor(bestAltRid)} near your GPS location`);
-          return;
-        }
-
-        const minOverall = Math.min(currentInfo.distM, bestAltDist);
-        $("gps-btn-label").textContent = "GPS";
-        const distNote = Number.isFinite(minOverall)
-          ? `${Math.round(minOverall)}m away`
-          : "out of range";
-        showToast(
-          `Your GPS is ${distNote} (>350m from T815/T789 stops). Keeping default campus stop.`,
-          "warn"
-        );
-      },
-      () => {
-        $("gps-btn-label").textContent = "GPS";
+      const currentInfo = nearestStopInfo(lat, lon, state.stops);
+      if (currentInfo.distM <= MAX_STATION_RADIUS_M) {
+        $("gps-btn-label").textContent = "GPS On";
+        setUserLocation(lat, lon, "gps");
         if (!auto) {
-          showToast("Location permission unavailable — using default UM stop", "warn");
+          recenterMap();
+          showToast("Using your GPS location");
         }
+        return;
+      }
+
+      // Check if GPS is within 350m of another allowed route (T815 <-> T789)
+      let bestAltRid = null;
+      let bestAltDist = Infinity;
+      for (const rid of ALLOWED_ROUTE_IDS) {
+        if (rid === state.routeId) continue;
+        const info = nearestStopInfo(lat, lon, state.routeStopsByRoute[rid] || []);
+        if (info.distM < bestAltDist) {
+          bestAltDist = info.distM;
+          bestAltRid = rid;
+        }
+      }
+
+      if (bestAltRid && bestAltDist <= MAX_STATION_RADIUS_M) {
+        $("gps-btn-label").textContent = "GPS On";
+        state.userLat = Number(lat.toFixed(5));
+        state.userLon = Number(lon.toFixed(5));
+        state.locationSource = "gps";
+        state.manualBoardingStopId = null;
+        state.activeScheduledId = null;
+        state.hasFitBoundsForRoute = null;
+        state.routeId = bestAltRid;
+        renderTripTabs();
+        await selectRoute(bestAltRid, null);
+        if (!auto) recenterMap();
+        showToast(`Switched to Route ${routeShortNameFor(bestAltRid)} near your GPS location`);
+        return;
+      }
+
+      const minOverall = Math.min(currentInfo.distM, bestAltDist);
+      $("gps-btn-label").textContent = "GPS";
+      const distNote = Number.isFinite(minOverall)
+        ? `${Math.round(minOverall)}m away`
+        : "out of range";
+      showToast(
+        `Your GPS is ${distNote} (>350m from T815/T789 stops). Keeping default campus stop.`,
+        "warn"
+      );
+    };
+
+    const onFinalError = (err) => {
+      $("gps-btn-label").textContent = "GPS";
+      if (!auto) {
+        const msg =
+          err?.code === 1
+            ? "Location blocked — allow Location in Safari Settings for this site"
+            : "Weak GPS signal indoors — using default UM stop";
+        showToast(msg, "warn");
+      }
+    };
+
+    navigator.geolocation.getCurrentPosition(
+      onSuccess,
+      (err) => {
+        if (err && (err.code === 2 || err.code === 3)) {
+          navigator.geolocation.getCurrentPosition(onSuccess, onFinalError, {
+            enableHighAccuracy: false,
+            timeout: 10000,
+            maximumAge: 60000,
+          });
+          return;
+        }
+        onFinalError(err);
       },
-      { enableHighAccuracy: true, timeout: 7000 }
+      { enableHighAccuracy: true, timeout: 6000, maximumAge: 15000 }
     );
   }
 
