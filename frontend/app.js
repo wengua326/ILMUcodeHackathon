@@ -657,8 +657,8 @@
           window: "09:00 – 16:00",
           startH: 9,
           endH: 16,
-          headway: "Every 20–30 min",
-          times: ["09:00","09:20","09:40","10:00","10:30","11:00","11:30","12:00","12:20","12:40","13:00","13:20","13:40","14:00","14:20","14:40","15:00","15:20","15:40"],
+          headway: "Every 20 min",
+          times: ["09:00","09:20","09:40","10:00","10:25","10:40","11:00","11:20","11:40","12:00","12:20","12:40","13:00","13:20","13:40","14:00","14:20","14:40","15:00","15:20","15:35","15:50"],
         },
         {
           id: "peak2",
@@ -666,8 +666,8 @@
           window: "16:00 – 20:00",
           startH: 16,
           endH: 20,
-          headway: "Every 20 min",
-          times: ["16:00","16:15","16:30","16:45","17:00","17:20","17:40","18:00","18:20","18:40","19:00","19:20","19:40"],
+          headway: "Every 15–20 min",
+          times: ["16:05","16:20","16:40","17:00","17:20","17:40","18:00","18:20","18:40","19:00","19:20","19:40"],
         },
         {
           id: "off2",
@@ -675,8 +675,8 @@
           window: "20:00 – 22:00",
           startH: 20,
           endH: 22,
-          headway: "Every 30 min",
-          times: ["20:00","20:30","21:00","21:30"],
+          headway: "Every 20–30 min",
+          times: ["20:00","20:20","20:40","21:00","21:30"],
         },
         {
           id: "off3",
@@ -704,8 +704,8 @@
           window: "09:00 – 16:00",
           startH: 9,
           endH: 16,
-          headway: "Every 30 min",
-          times: ["09:00","09:30","10:00","10:30","11:00","11:30","12:00","12:20","12:40","13:00","13:20","13:40","14:00","14:30","15:00","15:30"],
+          headway: "Every 20–30 min",
+          times: ["09:00","09:30","10:00","10:30","11:00","11:30","12:00","12:20","12:40","13:00","13:20","13:40","14:00","14:30","15:00","15:30","15:50"],
         },
         {
           id: "peak2",
@@ -713,8 +713,8 @@
           window: "16:00 – 20:00",
           startH: 16,
           endH: 20,
-          headway: "Every 30 min",
-          times: ["16:00","16:30","17:00","17:30","18:00","18:30","19:00","19:30"],
+          headway: "Every 20–30 min",
+          times: ["16:10","16:30","17:00","17:30","18:00","18:30","19:00","19:30"],
         },
         {
           id: "off2",
@@ -1783,7 +1783,17 @@
     $("schedule-anomaly-title").textContent = anomaly.title || "Timetable discrepancy detected";
     $("schedule-anomaly-msg").textContent = anomaly.message || "";
     banner.classList.remove("is-hidden");
-    pill.textContent = anomaly.scheduled_myt ? `~${anomaly.scheduled_myt} overdue` : "Service delay";
+    if (anomaly.scheduled_myt) {
+      if (anomaly.type === "untracked_upcoming") {
+        pill.textContent = `~${anomaly.scheduled_myt} not on GPS`;
+      } else if (anomaly.type === "delayed_bus") {
+        pill.textContent = `~${anomaly.scheduled_myt} delayed`;
+      } else {
+        pill.textContent = `~${anomaly.scheduled_myt} overdue`;
+      }
+    } else {
+      pill.textContent = "Service delay";
+    }
     pill.classList.remove("is-hidden");
   }
 

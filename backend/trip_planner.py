@@ -894,9 +894,9 @@ class TripPlanner:
         dt = datetime.fromtimestamp(depart_ts, tz=MYT)
         depart_midnight = int(dt.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
         last_bus_ts = depart_midnight + lb["last_bus_sec"]
-        recommended_leave_by_ts = int(last_bus_ts - walk_sec - 300)  # walk + 5 min buffer
+        recommended_leave_by_ts = int(last_bus_ts - walk_sec - SAFETY_BUFFER_SEC)
         minutes_until = round((last_bus_ts - depart_ts) / 60.0, 1)
-        missed = (depart_ts + walk_sec + 120) > last_bus_ts
+        missed = (depart_ts + walk_sec + SAFETY_BUFFER_SEC) > last_bus_ts
         is_live = any(
             v.trip_id == lb["last_trip_id"] for v in self.rt.latest_vehicles
         ) if self.rt is not None else False
