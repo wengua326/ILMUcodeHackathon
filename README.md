@@ -59,7 +59,7 @@ Tested live on Rapid KL **T815** and **T789** buses with real Universiti Malaya 
 ## How It Works
 
 <p align="center">
-  <img src="./assets/readme/architecture-flow.svg" width="100%" alt="Three-stage JomBas pipeline connecting Rapid KL GTFS-RT, GTFS Static, Open-Meteo weather, OSRM, and Photon feeds through the FastAPI decision engine into the web dashboard and Telegram Safe Ride bot">
+  <img src="./assets/readme/architecture-clean.svg" width="100%" alt="Clean three-step JomBas system flow: Open Data feeds into the FastAPI Engine and out to the Commuter App">
 </p>
 
 ### Core Reliability Guardrails
